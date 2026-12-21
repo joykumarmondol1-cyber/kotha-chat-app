@@ -685,6 +685,7 @@ export default function App() {
           ? { ...thread, messages: [...thread.messages, nextMessage] } : thread))
       }
     } catch (reason) {
+      console.error('Your message could not be sent:', reason)
       if (mediaPath && realMode && supabase) {
         try {
           const { error: cleanupError } = await supabase.storage.from('chat-images').remove([mediaPath])
@@ -693,7 +694,12 @@ export default function App() {
           console.warn('Could not remove an unsent media file from storage.', cleanupReason)
         }
       }
-      setErrorMessage(reason, 'Your message could not be sent.')
+      const errorMessage = reason instanceof Error
+        ? reason.message
+        : typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string'
+          ? reason.message
+          : 'Your message could not be sent.'
+      setError(errorMessage || 'Your message could not be sent.')
       if (content && contentOverride === undefined) setMessageText(content)
     }
   }
