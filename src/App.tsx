@@ -31,7 +31,7 @@ const CHAT_WALLPAPERS: { id: ChatWallpaper; name: string; color: string }[] = [
   { id: 'sand', name: 'Sand', color: '#faf6ef' },
 ]
 const MAX_VOICE_MESSAGE_BYTES = 5 * 1024 * 1024
-const MAX_CHAT_MEDIA_BYTES = 5 * 1024 * 1024
+const MAX_CHAT_MEDIA_BYTES = 50 * 1024 * 1024
 const DEMO_MEDIA_LIMIT_BYTES = 1_500_000
 const SUPPORTED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v'])
 const VIDEO_TYPE_BY_EXTENSION: Record<string, string> = {
@@ -644,7 +644,7 @@ export default function App() {
         if (!mediaType.startsWith('image/') && !isVideo) throw new Error('Choose an image or video file to share.')
         if (isVideo && !SUPPORTED_VIDEO_TYPES.has(mediaType)) throw new Error('Use an MP4, WebM, MOV, or M4V video.')
         const maxFileSize = realMode ? MAX_CHAT_MEDIA_BYTES : DEMO_MEDIA_LIMIT_BYTES
-        if (mediaFile.size > maxFileSize) throw new Error(realMode ? 'Photos and videos must be smaller than 5 MB.' : 'Demo photos and videos must be smaller than 1.5 MB.')
+        if (mediaFile.size > maxFileSize) throw new Error(realMode ? 'Photos and videos must be smaller than 50 MB.' : 'Demo photos and videos must be smaller than 1.5 MB.')
         if (realMode && supabase) {
           const path = `${activeThread.id}/${profile.id}/${createUuid()}-${mediaFile.name.replace(/[^\w.-]/g, '_')}`
           const { error: uploadError } = await supabase.storage.from('chat-images').upload(path, mediaFile, { contentType: mediaType })

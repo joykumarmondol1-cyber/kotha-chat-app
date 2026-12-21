@@ -25,7 +25,7 @@ A mobile-first private messaging PWA built with React, TypeScript, Tailwind CSS,
    VITE_SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_OR_ANON_KEY
    ```
 
-4. Apply [`supabase/migrations/20261221000000_kotha.sql`](./supabase/migrations/20261221000000_kotha.sql), [`supabase/migrations/20261221010000_voice_calls.sql`](./supabase/migrations/20261221010000_voice_calls.sql), [`supabase/migrations/20261221020000_voice_messages.sql`](./supabase/migrations/20261221020000_voice_messages.sql), and [`supabase/migrations/20261222000000_video_messages.sql`](./supabase/migrations/20261222000000_video_messages.sql) in order in the Supabase SQL Editor (or apply them with the Supabase CLI).
+4. Apply [`supabase/migrations/20261221000000_kotha.sql`](./supabase/migrations/20261221000000_kotha.sql), [`supabase/migrations/20261221010000_voice_calls.sql`](./supabase/migrations/20261221010000_voice_calls.sql), [`supabase/migrations/20261221020000_voice_messages.sql`](./supabase/migrations/20261221020000_voice_messages.sql), [`supabase/migrations/20261222000000_video_messages.sql`](./supabase/migrations/20261222000000_video_messages.sql), and [`supabase/migrations/20261222010000_increase_chat_media_limit.sql`](./supabase/migrations/20261222010000_increase_chat_media_limit.sql) in order in the Supabase SQL Editor (or apply them with the Supabase CLI).
 5. In **Authentication → Providers**, enable **Phone** and configure an SMS provider. Add the local and deployed app URLs under **Authentication → URL Configuration**. Supabase test phone numbers can be used during development if configured in Auth settings.
 6. Restart `npm run dev`. Turn off **Demo mode** on the login screen to test real SMS authentication.
 
@@ -41,7 +41,7 @@ Hold the microphone button beside the image button to record; release to preview
 
 ### Photo and video sharing
 
-Use the attachment button to send photos or MP4, WebM, MOV, and M4V videos. Supabase uploads are limited to 5 MB; demo media is limited to 1.5 MB. Select a sent photo or video to open it in the full-screen viewer. Apply `20261222000000_video_messages.sql` to enable video storage and message playback in Supabase mode.
+Use the attachment button to send photos or MP4, WebM, MOV, and M4V videos. Supabase chat media uploads are limited to 50 MB; demo media is limited to 1.5 MB. Select a sent photo or video to open it in the full-screen viewer. Apply `20261222000000_video_messages.sql` and `20261222010000_increase_chat_media_limit.sql` to enable video storage and 50 MB uploads in Supabase mode.
 
 ### Expiring messages
 
