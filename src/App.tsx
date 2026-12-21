@@ -103,6 +103,14 @@ function parseExactContactLookup(value: string) {
   return /^[a-z0-9_]{3,24}$/.test(username) ? { kind: 'username' as const, value: username } : null
 }
 
+function getErrorMessage(reason: unknown, fallback: string) {
+  if (reason instanceof Error) return reason.message
+  if (reason && typeof reason === 'object' && 'message' in reason && typeof reason.message === 'string') {
+    return reason.message
+  }
+  return fallback
+}
+
 export default function App() {
   const [demoData, setDemoData] = useState<DemoData>(seedDemo)
   const [screen, setScreen] = useState<Screen>(savedProfileComplete ? 'app' : seedDemo.currentProfile ? 'setup' : 'login')
@@ -952,7 +960,7 @@ export default function App() {
         .catch((reason: unknown) => {
           if (requestId !== request.current) return
           console.error('Exact contact lookup failed:', reason)
-          setLookupError(reason instanceof Error ? reason.message : 'Could not search for that contact.')
+          setLookupError(getErrorMessage(reason, 'Could not search for that contact.'))
         })
         .finally(() => {
           if (requestId === request.current) {
