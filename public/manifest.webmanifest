@@ -1,0 +1,12 @@
+{
+  "name": "Kotha — private chat",
+  "short_name": "Kotha",
+  "description": "Simple, fast, private chat.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f7fb",
+  "theme_color": "#5b5fef",
+  "icons": [
+    { "src": "/kotha.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,1027 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
+import {
+  ArrowLeft, ArrowUpRight, BellOff, Camera, Check, ChevronDown, ChevronLeft,
+  ImagePlus, LockKeyhole, MessageCircle, Mic, MicOff, MoreHorizontal, Phone,
+  PhoneCall, PhoneOff, Search, Send, ShieldCheck, Sparkles, ThumbsUp, UserRound, Users, X,
+} from 'lucide-react'
+import { isSupabaseConfigured, supabase } from './lib/supabase'
+import { createDemoThread, moodLabel, newDemoMessage, readDemoData, saveDemoData } from './lib/demo'
+import { useVoiceCall } from './lib/useVoiceCall'
+import { MAX_VOICE_MESSAGE_SECONDS, useVoiceMessageRecorder, type VoiceMessagePreview } from './lib/useVoiceMessageRecorder'
+import { createUuid } from './lib/uuid'
+import { type DemoData, type Message, type Profile, type Thread } from './lib/types'
+import ProfilePage from './components/ProfilePage'
+import { Avatar, Brand, Toggle } from './components/ui'
+
+type Screen = 'login' | 'otp' | 'setup' | 'app'
+type Tab = 'Home' | 'Chats' | 'Profile'
+type Country = 'IN' | 'BD'
+
+const countryConfig: Record<Country, { name: string; prefix: string; flag: string; digits: number[] }> = {
+  IN: { name: 'India', prefix: '+91', flag: '🇮🇳', digits: [10] },
+  BD: { name: 'Bangladesh', prefix: '+880', flag: '🇧🇩', digits: [10, 11] },
+}
+const QUICK_EMOJIS = ['❤️', '😂', '😮', '😢', '🙏', '🔥', '👏', '🎉', '😍', '👍', '🤔', '🥰']
+const MAX_VOICE_MESSAGE_BYTES = 5 * 1024 * 1024
+
+const seedDemo = readDemoData()
+const savedProfileComplete = Boolean(seedDemo.currentProfile?.full_name && seedDemo.currentProfile.ghost_id)
+const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || 'K'
+const blankProfile = (id: string, phone: string): Profile => ({
+  id, phone, ghost_id: '', full_name: '', avatar_url: null, mood: 'Free now',
+  hide_phone: true, default_silent: false, default_vanish: false,
+})
+
+function timeLabel(value?: string) {
+  if (!value) return ''
+  const date = new Date(value)
+  const diff = Date.now() - date.getTime()
+  if (diff < 60_000) return 'now'
+  if (diff < 24 * 60 * 60_000) return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  if (diff < 48 * 60 * 60_000) return 'Yesterday'
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
+function dateLabel(value: string) {
+  const date = new Date(value)
+  return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+function formatDuration(seconds: number) {
+  const minutes = Math.floor(seconds / 60)
+  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('Could not read the voice recording.'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+function audioFileExtension(mimeType: string) {
+  if (mimeType.startsWith('audio/ogg')) return 'ogg'
+  if (mimeType.startsWith('audio/mp4')) return 'm4a'
+  return 'webm'
+}
+
+function visibleName(profile: Profile) {
+  return profile.hide_phone ? `@${profile.ghost_id}` : profile.full_name
+}
+
+export default function App() {
+  const [demoData, setDemoData] = useState<DemoData>(seedDemo)
+  const [screen, setScreen] = useState<Screen>(savedProfileComplete ? 'app' : seedDemo.currentProfile ? 'setup' : 'login')
+  const [tab, setTab] = useState<Tab>('Home')
+  const [profile, setProfile] = useState<Profile | null>(seedDemo.currentProfile)
+  const [threads, setThreads] = useState<Thread[]>(seedDemo.threads)
+  const [contacts, setContacts] = useState<Profile[]>(seedDemo.profiles)
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
+  const [demoMode, setDemoMode] = useState(!isSupabaseConfigured || Boolean(seedDemo.currentProfile))
+  const [country, setCountry] = useState<Country>('IN')
+  const [phone, setPhone] = useState('')
+  const [otp, setOtp] = useState('')
+  const [pendingPhone, setPendingPhone] = useState('')
+  const [displayName, setDisplayName] = useState(seedDemo.currentProfile?.full_name ?? '')
+  const [ghostId, setGhostId] = useState(seedDemo.currentProfile?.ghost_id ?? '')
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(seedDemo.currentProfile?.avatar_url ?? null)
+  const [search, setSearch] = useState('')
+  const [messageText, setMessageText] = useState('')
+  const [vanishMode, setVanishMode] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [showNewChat, setShowNewChat] = useState(false)
+  const [showCallOptions, setShowCallOptions] = useState(false)
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false)
+  const [startingPhoneCall, setStartingPhoneCall] = useState(false)
+  const [sendingVoiceMessage, setSendingVoiceMessage] = useState(false)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const avatarInput = useRef<HTMLInputElement>(null)
+  const otpInput = useRef<HTMLInputElement>(null)
+  const chatEnd = useRef<HTMLDivElement>(null)
+  const emojiPressTimer = useRef<number | null>(null)
+  const longPressTriggered = useRef(false)
+  const authUserId = useRef<string | null>(null)
+  const realMode = Boolean(supabase && !demoMode)
+
+  const activeThread = threads.find((thread) => thread.id === activeThreadId) ?? null
+  const filteredThreads = useMemo(() => threads.filter((thread) => {
+    const query = search.toLowerCase().trim()
+    return !query || thread.peer.full_name.toLowerCase().includes(query) || thread.peer.ghost_id.toLowerCase().includes(query) ||
+      thread.messages.at(-1)?.content?.toLowerCase().includes(query)
+  }), [threads, search])
+
+  const setErrorMessage = (reason: unknown, fallback: string) => {
+    setError(reason instanceof Error ? reason.message : fallback)
+  }
+  const reportCallError = useCallback((reason: unknown, fallback: string) => {
+    setErrorMessage(reason, fallback)
+  }, [])
+  const focusIncomingCall = useCallback((thread: Thread) => {
+    setActiveThreadId(thread.id)
+    setTab('Chats')
+  }, [])
+  const { call, startCall, answerCall, declineCall, hangUp, toggleMute, remoteAudio, audioNeedsTap, enableRemoteAudio } = useVoiceCall({
+    userId: profile?.id ?? '',
+    threads,
+    enabled: realMode && Boolean(profile && !profile.is_demo),
+    onError: reportCallError,
+    onIncoming: focusIncomingCall,
+    onNotice: setNotice,
+  })
+  const voiceRecorder = useVoiceMessageRecorder({ onError: reportCallError, onNotice: setNotice })
+  const { isStarting: isStartingVoice, isRecording: isRecordingVoice, elapsedSeconds: voiceDuration, preview: voicePreview } = voiceRecorder
+
+  useEffect(() => () => {
+    if (emojiPressTimer.current !== null) window.clearTimeout(emojiPressTimer.current)
+  }, [])
+  useEffect(() => {
+    voiceRecorder.stopRecording()
+    voiceRecorder.discardPreview()
+    setShowEmojiPicker(false)
+  }, [activeThreadId, voiceRecorder.discardPreview, voiceRecorder.stopRecording])
+
+  const loadSupabaseData = useCallback(async (userId: string) => {
+    if (!supabase) return
+    const [{ data: profileData, error: profileError }, { data: membershipRows, error: memberError }] = await Promise.all([
+      supabase.from('profiles').select('id,ghost_id,full_name,avatar_url,mood,hide_phone,default_silent,default_vanish,updated_at').eq('id', userId).maybeSingle(),
+      supabase.from('conversation_members').select('conversation_id').eq('user_id', userId),
+    ])
+    if (profileError) throw profileError
+    if (memberError) throw memberError
+    if (profileData) {
+      const { data: authData } = await supabase.auth.getUser()
+      const current = { ...profileData, phone: authData.user?.phone ?? null } as Profile
+      setProfile(current)
+      setDisplayName(current.full_name)
+      setGhostId(current.ghost_id)
+      setAvatarUrl(current.avatar_url)
+    } else {
+      const { data: user } = await supabase.auth.getUser()
+      const newProfile = blankProfile(userId, user.user?.phone ?? pendingPhone)
+      setProfile(newProfile)
+      setDisplayName('')
+      setGhostId('')
+      setScreen('setup')
+      return
+    }
+
+    const { data: allProfiles, error: profilesError } = await supabase.from('profiles')
+      .select('id,ghost_id,full_name,avatar_url,mood,hide_phone,default_silent,default_vanish,updated_at')
+      .neq('id', userId)
+      .limit(100)
+    if (profilesError) throw profilesError
+    setContacts((allProfiles ?? []) as Profile[])
+
+    const conversationIds = (membershipRows ?? []).map((row) => row.conversation_id as string)
+    if (!conversationIds.length) {
+      setThreads([])
+    } else {
+      const [{ data: members, error: membersError }, { data: messages, error: messagesError }] = await Promise.all([
+        supabase.from('conversation_members').select('conversation_id,user_id,last_read_at').in('conversation_id', conversationIds),
+        supabase.from('messages').select('*').in('conversation_id', conversationIds).order('created_at', { ascending: true }),
+      ])
+      if (membersError) throw membersError
+      if (messagesError) throw messagesError
+      const peerIds = [...new Set((members ?? []).map((member) => member.user_id as string).filter((id) => id !== userId))]
+      const { data: peers, error: peersError } = peerIds.length
+        ? await supabase.from('profiles').select('id,ghost_id,full_name,avatar_url,mood,hide_phone,default_silent,default_vanish,updated_at').in('id', peerIds)
+        : { data: [], error: null }
+      if (peersError) throw peersError
+      const profileMap = new Map((peers ?? []).map((peer) => [peer.id, peer as Profile]))
+      const nextThreads = conversationIds.flatMap((id) => {
+        const peerId = (members ?? []).find((member) => member.conversation_id === id && member.user_id !== userId)?.user_id as string | undefined
+        const peer = peerId ? profileMap.get(peerId) : undefined
+        if (!peer) return []
+        const threadMessages = ((messages ?? []) as Message[]).filter((item) => item.conversation_id === id)
+        const ownMembership = (members ?? []).find((member) => member.conversation_id === id && member.user_id === userId)
+        const lastReadAt = ownMembership?.last_read_at as string | undefined
+        const unreadCount = threadMessages.filter((item) => item.sender_id !== userId && (!lastReadAt || item.created_at > lastReadAt)).length
+        return [{ id, peer, messages: threadMessages, unreadCount }]
+      })
+      const signedThreads = await Promise.all(nextThreads.map(async (thread) => ({
+        ...thread,
+        messages: await Promise.all(thread.messages.map(async (item) => {
+          let signedItem = item
+          if (item.image_url && supabase) {
+            const { data, error: signedError } = await supabase.storage.from('chat-images').createSignedUrl(item.image_url, 3600)
+            if (signedError) console.warn('Could not create a temporary link for a shared image.', signedError)
+            else signedItem = { ...signedItem, image_url: data.signedUrl }
+          }
+          if (item.audio_url && supabase) {
+            const { data, error: signedError } = await supabase.storage.from('chat-images').createSignedUrl(item.audio_url, 3600)
+            if (signedError) console.warn('Could not create a temporary link for a voice message.', signedError)
+            else signedItem = { ...signedItem, audio_url: data.signedUrl }
+          }
+          return signedItem
+        })),
+      })))
+      setThreads(signedThreads)
+    }
+    setScreen('app')
+  }, [pendingPhone])
+
+  useEffect(() => {
+    if (!supabase || demoMode) return
+    let active = true
+    void supabase.auth.getSession().then(async ({ data, error: sessionError }) => {
+      if (!active) return
+      if (sessionError) {
+        setErrorMessage(sessionError, 'Could not restore your sign-in session.')
+        return
+      }
+      if (data.session) {
+        authUserId.current = data.session.user.id
+        try {
+          await loadSupabaseData(data.session.user.id)
+        } catch (reason) {
+          if (active) setErrorMessage(reason, 'Could not load your account.')
+        }
+      }
+    })
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session && active) {
+        authUserId.current = session.user.id
+        window.setTimeout(() => {
+          if (active) void loadSupabaseData(session.user.id).catch((reason: unknown) => setErrorMessage(reason, 'Could not load your account.'))
+        }, 0)
+      }
+    })
+    return () => {
+      active = false
+      listener.subscription.unsubscribe()
+    }
+  }, [demoMode, loadSupabaseData])
+
+  useEffect(() => {
+    if (!profile || !profile.is_demo) return
+    setDemoData((current) => ({ ...current, currentProfile: profile, threads }))
+    saveDemoData({ currentProfile: profile, threads })
+  }, [profile, threads])
+
+  useEffect(() => {
+    const cleanupExpired = () => {
+      const currentTime = Date.now()
+      setThreads((current) => current.map((thread) => ({
+        ...thread,
+        messages: thread.messages.filter((item) => !item.expires_at || new Date(item.expires_at).getTime() > currentTime),
+      })))
+    }
+    const timer = window.setInterval(cleanupExpired, 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [activeThread?.messages.length, activeThreadId])
+
+  useEffect(() => {
+    if (!realMode || !profile || !supabase) return
+    const client = supabase
+    const channel = client.channel(`kotha-live-${profile.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
+        void loadSupabaseData(profile.id).catch((reason: unknown) => setErrorMessage(reason, 'Realtime refresh failed.'))
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
+        void loadSupabaseData(profile.id).catch((reason: unknown) => setErrorMessage(reason, 'Could not refresh profiles.'))
+      })
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setError('Realtime connection could not be established. Check your Supabase Realtime settings.')
+      })
+    return () => { void client.removeChannel(channel) }
+  }, [realMode, profile?.id, loadSupabaseData])
+
+  useEffect(() => {
+    if (!realMode || !activeThread || !profile || !supabase) return
+    const client = supabase
+    const unseen = activeThread.messages.filter((item) => item.is_vanish && item.sender_id !== profile.id)
+    if (!unseen.length) return
+    const ids = unseen.map((item) => item.id)
+    void client.rpc('mark_vanish_viewed', { message_ids: ids }).then(({ error: rpcError }) => {
+      if (rpcError) setErrorMessage(rpcError, 'Could not mark temporary messages as viewed.')
+    })
+  }, [realMode, activeThreadId, activeThread?.messages, profile?.id])
+
+  async function sendOtp(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    const digits = phone.replace(/\D/g, '')
+    if (!countryConfig[country].digits.includes(digits.length)) {
+      setError(country === 'IN' ? 'Enter a valid 10-digit Indian phone number.' : 'Enter a valid 10–11 digit Bangladesh phone number.')
+      return
+    }
+    const fullPhone = `${countryConfig[country].prefix}${digits}`
+    setPendingPhone(fullPhone)
+    if (!realMode) {
+      setScreen('otp')
+      setOtp('123456')
+      setNotice('Demo code: 123456')
+      return
+    }
+    if (!supabase) return
+    setBusy(true)
+    try {
+      const { error: authError } = await supabase.auth.signInWithOtp({ phone: fullPhone })
+      if (authError) throw authError
+      setScreen('otp')
+      setNotice('We sent a 6-digit code by SMS.')
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not send your verification code.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function verifyOtp(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    if (!/^\d{6}$/.test(otp)) {
+      setError('Enter the 6-digit verification code.')
+      return
+    }
+    if (!realMode) {
+      if (otp !== '123456') {
+        setError('Use the demo verification code 123456.')
+        return
+      }
+      setNotice('')
+      setScreen(profile?.full_name ? 'app' : 'setup')
+      if (profile?.full_name) return
+      setProfile({ ...blankProfile('demo-me', pendingPhone), is_demo: true })
+      return
+    }
+    if (!supabase) return
+    setBusy(true)
+    try {
+      const { data, error: verifyError } = await supabase.auth.verifyOtp({ phone: pendingPhone, token: otp, type: 'sms' })
+      if (verifyError) throw verifyError
+      if (!data.user) throw new Error('Verification did not return an account. Please try again.')
+      authUserId.current = data.user.id
+      await loadSupabaseData(data.user.id)
+    } catch (reason) {
+      setErrorMessage(reason, 'That code could not be verified.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function useDemoMode(next: boolean) {
+    setDemoMode(next)
+    setError('')
+    if (next) {
+      setProfile(demoData.currentProfile)
+      setThreads(demoData.threads)
+      setContacts(demoData.profiles)
+      setScreen(demoData.currentProfile ? 'app' : 'login')
+    } else {
+      setProfile(null)
+      setScreen('login')
+    }
+  }
+
+  async function chooseAvatar(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setError('Choose an image file for your avatar.')
+      return
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Choose an image under 2 MB.')
+      return
+    }
+    if (realMode && supabase && authUserId.current) {
+      setBusy(true)
+      try {
+        const path = `${authUserId.current}/avatar-${Date.now()}`
+        const { error: uploadError } = await supabase.storage.from('avatars').upload(path, file, { upsert: true, contentType: file.type })
+        if (uploadError) throw uploadError
+        const { data } = supabase.storage.from('avatars').getPublicUrl(path)
+        setAvatarUrl(data.publicUrl)
+      } catch (reason) {
+        setErrorMessage(reason, 'Avatar upload failed. Create the public avatars storage bucket first.')
+      } finally {
+        setBusy(false)
+      }
+    } else {
+      const reader = new FileReader()
+      reader.onload = () => setAvatarUrl(String(reader.result))
+      reader.onerror = () => setError('Could not read the selected avatar image.')
+      reader.readAsDataURL(file)
+    }
+  }
+
+  async function finishProfile(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    const normalized = ghostId.trim().replace(/^@/, '').toLowerCase()
+    if (displayName.trim().length < 2) {
+      setError('Your display name needs at least 2 characters.')
+      return
+    }
+    if (!/^[a-z0-9_]{3,24}$/.test(normalized)) {
+      setError('Ghost ID must be 3–24 characters: lowercase letters, numbers, or underscores.')
+      return
+    }
+    if (contacts.some((item) => item.ghost_id.toLowerCase() === normalized)) {
+      setError('That Ghost ID is already taken. Try another one.')
+      return
+    }
+    const next: Profile = {
+      ...(profile ?? blankProfile(authUserId.current ?? 'demo-me', pendingPhone)),
+      id: authUserId.current ?? profile?.id ?? 'demo-me',
+      phone: profile?.phone ?? pendingPhone,
+      full_name: displayName.trim(),
+      ghost_id: normalized,
+      avatar_url: avatarUrl,
+      is_demo: !realMode,
+    }
+    setBusy(true)
+    try {
+      if (realMode && supabase) {
+        const { error: saveError } = await supabase.from('profiles').upsert({
+          id: next.id, ghost_id: next.ghost_id, full_name: next.full_name,
+          avatar_url: next.avatar_url, mood: next.mood, hide_phone: next.hide_phone,
+          default_silent: next.default_silent, default_vanish: next.default_vanish,
+        })
+        if (saveError) throw saveError
+      }
+      setProfile(next)
+      setNotice('')
+      setScreen('app')
+      setTab('Home')
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not save your profile.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function updateProfile(update: Partial<Profile>) {
+    if (!profile) return
+    const next = { ...profile, ...update }
+    setProfile(next)
+    if (!realMode || !supabase) return
+    const { error: updateError } = await supabase.from('profiles').update(update).eq('id', profile.id)
+    if (updateError) {
+      setProfile(profile)
+      setErrorMessage(updateError, 'Could not update your profile.')
+    }
+  }
+
+  async function openThread(peer: Profile) {
+    setError('')
+    let thread = threads.find((item) => item.peer.id === peer.id)
+    if (!thread && realMode && supabase) {
+      setBusy(true)
+      try {
+        const { data, error: rpcError } = await supabase.rpc('create_direct_conversation', { other_user_id: peer.id })
+        if (rpcError) throw rpcError
+        thread = { id: data as string, peer, messages: [] }
+        setThreads((current) => [...current, thread!])
+      } catch (reason) {
+        setErrorMessage(reason, 'Could not open this conversation.')
+        setBusy(false)
+        return
+      } finally {
+        setBusy(false)
+      }
+    } else if (!thread) {
+      thread = createDemoThread(peer)
+      setThreads((current) => [...current, thread!])
+    }
+    if (realMode && supabase) {
+      const { error: readError } = await supabase.rpc('mark_conversation_read', { target_conversation_id: thread.id })
+      if (readError) setErrorMessage(readError, 'Could not update your unread messages.')
+      setThreads((current) => current.map((item) => item.id === thread!.id ? { ...item, unreadCount: 0 } : item))
+    } else {
+      setThreads((current) => current.map((item) => item.id === thread!.id ? { ...item, unreadCount: 0 } : item))
+    }
+    setActiveThreadId(thread.id)
+    setVanishMode(profile?.default_vanish ?? false)
+    setShowNewChat(false)
+    setTab('Chats')
+  }
+
+  async function sendMessage(silent: boolean, imageFile?: File, contentOverride?: string) {
+    const content = contentOverride === undefined ? messageText.trim() || null : contentOverride
+    if (!profile || !activeThread || (!content && !imageFile)) return
+    setError('')
+    if (contentOverride === undefined) setMessageText('')
+    let imageUrl: string | null = null
+    let imagePath: string | null = null
+    try {
+      if (imageFile) {
+        if (realMode && supabase) {
+          const path = `${activeThread.id}/${profile.id}/${createUuid()}-${imageFile.name.replace(/[^\w.-]/g, '_')}`
+          const { error: uploadError } = await supabase.storage.from('chat-images').upload(path, imageFile, { contentType: imageFile.type })
+          if (uploadError) throw uploadError
+          imagePath = path
+          const { data, error: signedError } = await supabase.storage.from('chat-images').createSignedUrl(path, 3600)
+          if (signedError) throw signedError
+          imageUrl = data.signedUrl
+        } else {
+          if (imageFile.size > 1_500_000) throw new Error('Demo images must be smaller than 1.5 MB.')
+          imageUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result))
+            reader.onerror = () => reject(new Error('Could not read the selected image.'))
+            reader.readAsDataURL(imageFile)
+          })
+        }
+      }
+      const isVanish = vanishMode
+      if (realMode && supabase) {
+        const { data, error: insertError } = await supabase.from('messages').insert({
+          conversation_id: activeThread.id, sender_id: profile.id, content, image_url: imagePath,
+          is_silent: silent || profile.default_silent, is_vanish: isVanish,
+          expires_at: isVanish ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : null,
+        }).select().single()
+        if (insertError) throw insertError
+        setThreads((current) => current.map((thread) => thread.id === activeThread.id
+          ? { ...thread, messages: [...thread.messages, { ...(data as Message), image_url: imageUrl }] } : thread))
+      } else {
+        const nextMessage = newDemoMessage(activeThread.id, profile.id, content, imageUrl, silent || profile.default_silent, isVanish)
+        setThreads((current) => current.map((thread) => thread.id === activeThread.id
+          ? { ...thread, messages: [...thread.messages, nextMessage] } : thread))
+      }
+    } catch (reason) {
+      setErrorMessage(reason, 'Your message could not be sent.')
+      if (content && contentOverride === undefined) setMessageText(content)
+    }
+  }
+
+  async function sendVoiceMessage(preview: VoiceMessagePreview) {
+    if (!profile || !activeThread || sendingVoiceMessage) return
+    if (preview.blob.size > MAX_VOICE_MESSAGE_BYTES) {
+      setError('Voice recordings must be smaller than 5 MB.')
+      return
+    }
+
+    setError('')
+    setSendingVoiceMessage(true)
+    let uploadedPath: string | null = null
+    try {
+      const contentType = preview.mimeType.split(';', 1)[0].trim().toLowerCase() || 'audio/webm'
+      let audioUrl: string
+      if (realMode && supabase) {
+        const path = `${activeThread.id}/${profile.id}/${createUuid()}.${audioFileExtension(contentType)}`
+        const { error: uploadError } = await supabase.storage.from('chat-images').upload(path, preview.blob, { contentType })
+        if (uploadError) throw uploadError
+        uploadedPath = path
+        const { data: signedData, error: signedError } = await supabase.storage.from('chat-images').createSignedUrl(path, 3600)
+        if (signedError) throw signedError
+        const { data, error: insertError } = await supabase.from('messages').insert({
+          conversation_id: activeThread.id,
+          sender_id: profile.id,
+          content: null,
+          image_url: null,
+          audio_url: path,
+          is_silent: profile.default_silent,
+          is_vanish: vanishMode,
+          expires_at: vanishMode ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : null,
+        }).select().single()
+        if (insertError) throw insertError
+        audioUrl = signedData.signedUrl
+        setThreads((current) => current.map((thread) => thread.id === activeThread.id
+          ? { ...thread, messages: [...thread.messages, { ...(data as Message), audio_url: audioUrl }] } : thread))
+      } else {
+        audioUrl = await blobToDataUrl(preview.blob)
+        const nextMessage = newDemoMessage(activeThread.id, profile.id, null, null, profile.default_silent, vanishMode, audioUrl)
+        setThreads((current) => current.map((thread) => thread.id === activeThread.id
+          ? { ...thread, messages: [...thread.messages, nextMessage] } : thread))
+      }
+      voiceRecorder.discardPreview()
+    } catch (reason) {
+      if (uploadedPath && realMode && supabase) {
+        try {
+          const { error: cleanupError } = await supabase.storage.from('chat-images').remove([uploadedPath])
+          if (cleanupError) console.warn('Could not remove an unsent voice recording from storage.', cleanupError)
+        } catch (cleanupReason) {
+          console.warn('Could not remove an unsent voice recording from storage.', cleanupReason)
+        }
+      }
+      setErrorMessage(reason, 'Your voice message could not be sent.')
+    } finally {
+      setSendingVoiceMessage(false)
+    }
+  }
+
+  function startVoicePointer(event: PointerEvent<HTMLButtonElement>) {
+    if (voicePreview || sendingVoiceMessage) return
+    event.preventDefault()
+    void voiceRecorder.startRecording()
+  }
+
+  function endVoicePointer() {
+    voiceRecorder.stopRecording()
+  }
+
+  function voiceButtonClick(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail !== 0 || voicePreview || sendingVoiceMessage) return
+    if (isStartingVoice || isRecordingVoice) voiceRecorder.stopRecording()
+    else void voiceRecorder.startRecording()
+  }
+
+  function startLikePress() {
+    longPressTriggered.current = false
+    if (emojiPressTimer.current !== null) window.clearTimeout(emojiPressTimer.current)
+    emojiPressTimer.current = window.setTimeout(() => {
+      longPressTriggered.current = true
+      emojiPressTimer.current = null
+      setShowEmojiPicker(true)
+    }, 500)
+  }
+
+  function endLikePress() {
+    if (emojiPressTimer.current !== null) {
+      window.clearTimeout(emojiPressTimer.current)
+      emojiPressTimer.current = null
+    }
+  }
+
+  function clickLike() {
+    if (longPressTriggered.current) {
+      longPressTriggered.current = false
+      return
+    }
+    setShowEmojiPicker(false)
+    void sendMessage(profile?.default_silent ?? false, undefined, '👍')
+  }
+
+  async function callPhoneNumber() {
+    const thread = activeThread
+    setShowCallOptions(false)
+    if (!thread || !realMode || !supabase) {
+      setNotice('Phone network calls require a signed-in account.')
+      return
+    }
+    if (thread.peer.hide_phone) {
+      setNotice('This person has chosen to keep their phone number private.')
+      return
+    }
+    setStartingPhoneCall(true)
+    try {
+      const { data, error: phoneError } = await supabase.rpc('get_peer_phone_for_call', {
+        target_conversation_id: thread.id,
+        target_user_id: thread.peer.id,
+      })
+      if (phoneError) throw phoneError
+      if (typeof data !== 'string' || !/^\+?[0-9]{7,15}$/.test(data)) {
+        setNotice('This person has not made a phone number available.')
+        return
+      }
+      window.location.assign(`tel:${data}`)
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not open the phone dialer.')
+    } finally {
+      setStartingPhoneCall(false)
+    }
+  }
+
+  async function signOut() {
+    if (call) await hangUp()
+    if (realMode && supabase) {
+      const { error: signOutError } = await supabase.auth.signOut()
+      if (signOutError) {
+        setErrorMessage(signOutError, 'Could not sign out.')
+        return
+      }
+    }
+    authUserId.current = null
+    if (profile?.is_demo) {
+      const nextDemo = { ...demoData, currentProfile: null }
+      setDemoData(nextDemo)
+      saveDemoData(nextDemo)
+    }
+    setProfile(null)
+    setActiveThreadId(null)
+    setScreen('login')
+    setTab('Home')
+  }
+
+  function handleMessageKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      void sendMessage(profile?.default_silent ?? false)
+    }
+  }
+
+  function startNewChat() {
+    setShowNewChat(true)
+    setSearch('')
+    setTab('Chats')
+  }
+
+  const visibleContacts = contacts.filter((contact) =>
+    contact.id !== profile?.id &&
+    (contact.full_name.toLowerCase().includes(search.toLowerCase()) || contact.ghost_id.toLowerCase().includes(search.toLowerCase())))
+
+  if (screen === 'login') {
+    return (
+      <main className="auth-page flex">
+        <div className="auth-card">
+          <div className="auth-brand"><Brand /></div>
+          <div className="auth-intro"><h1>Simple, fast,<br /><span>private chat.</span></h1><p>A little more personal. A lot more private.</p></div>
+          <form onSubmit={sendOtp}>
+            <label className="field-label" htmlFor="phone">Your phone number</label>
+            <div className="phone-field">
+              <label className="country-select" htmlFor="country">
+                <span>{countryConfig[country].flag}</span>
+                <select id="country" value={country} onChange={(event) => setCountry(event.target.value as Country)} aria-label="Country code">
+                  <option value="IN">India +91</option><option value="BD">Bangladesh +880</option>
+                </select>
+                <ChevronDown size={15} />
+              </label>
+              <span className="phone-prefix">{countryConfig[country].prefix}</span>
+              <input id="phone" className="phone-input" type="tel" inputMode="numeric" autoComplete="tel-national" placeholder={country === 'IN' ? '98765 43210' : '1712 345678'} value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d\s-]/g, ''))} />
+            </div>
+            <button className="button-primary auth-submit" disabled={busy}>{busy ? 'Sending code…' : 'Send OTP'}<ArrowUpRight size={17} /></button>
+          </form>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          {notice && <p className="form-notice">{notice}</p>}
+          <div className="auth-security"><ShieldCheck size={16} /><span>Your phone number stays yours. Always.</span></div>
+          <div className="demo-setting">
+            <span className="demo-symbol"><Sparkles size={16} /></span>
+            <span><strong>Try the demo</strong><small>{isSupabaseConfigured ? 'Explore without SMS or setup' : 'Supabase is not set up yet'}</small></span>
+            {isSupabaseConfigured && <Toggle checked={demoMode} onChange={() => useDemoMode(!demoMode)} label="Demo mode" />}
+          </div>
+          <button type="button" className="text-button demo-launch" onClick={() => { setDemoMode(true); setScreen('otp'); setOtp('123456'); setPendingPhone(''); setNotice('Demo code: 123456'); setError('') }}>
+            Continue with demo <ArrowUpRight size={14} />
+          </button>
+          <p className="legal-copy">By continuing, you agree to keep things kind and private.</p>
+        </div>
+        <div className="auth-footer"><LockKeyhole size={13} /> Your privacy, always in your hands</div>
+      </main>
+    )
+  }
+
+  if (screen === 'otp') {
+    return (
+      <main className="auth-page flex">
+        <div className="auth-card otp-card">
+          <button type="button" className="back-button" onClick={() => { setScreen('login'); setError(''); setNotice('') }} aria-label="Back"><ArrowLeft size={19} /></button>
+          <div className="otp-logo"><Brand compact /></div>
+          <div className="auth-intro"><h1>Check your<br /><span>messages.</span></h1><p>Enter the 6-digit code sent to<br /><strong>{pendingPhone || 'your demo account'}</strong></p></div>
+          <form onSubmit={verifyOtp}>
+            <label htmlFor="otp" className="field-label">Verification code</label>
+            <input ref={otpInput} id="otp" className="otp-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="· · · · · ·" value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} />
+            <button className="button-primary auth-submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify & continue'}<ArrowUpRight size={17} /></button>
+          </form>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          {notice && <p className="form-notice">{notice}</p>}
+          {demoMode && <p className="demo-hint"><Sparkles size={14} /> Use <strong>123456</strong> for this demo</p>}
+          <button type="button" className="text-button" onClick={() => { setScreen('login'); setOtp(''); setNotice('') }}>Use a different number</button>
+        </div>
+        <div className="auth-footer"><LockKeyhole size={13} /> Your privacy, always in your hands</div>
+      </main>
+    )
+  }
+
+  if (screen === 'setup') {
+    return (
+      <main className="auth-page flex">
+        <div className="auth-card setup-card">
+          <div className="setup-top"><Brand compact /><span className="step-count">A fresh start · 01/01</span></div>
+          <div className="auth-intro setup-intro"><h1>Make it<br /><span>your Kotha.</span></h1><p>Choose how your people will know you.</p></div>
+          <form onSubmit={finishProfile}>
+            <div className="avatar-upload">
+              <button type="button" className="avatar-picker" onClick={() => avatarInput.current?.click()} aria-label="Upload an avatar">
+                {avatarUrl ? <img src={avatarUrl} alt="Avatar preview" /> : <span>{initials(displayName) || 'K'}</span>}
+                <i><Camera size={15} /></i>
+              </button>
+              <div><strong>Your photo</strong><small>Pick a photo or keep your initials</small></div>
+              <input ref={avatarInput} type="file" accept="image/*" hidden onChange={(event) => void chooseAvatar(event)} />
+            </div>
+            <label className="field-label" htmlFor="display-name">Display name</label>
+            <input id="display-name" className="form-input" required minLength={2} maxLength={50} placeholder="What should friends call you?" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+            <label className="field-label field-label-gap" htmlFor="ghost-id">Ghost ID</label>
+            <div className="ghost-input"><span>@</span><input id="ghost-id" className="form-input" required minLength={3} maxLength={24} pattern="[a-zA-Z0-9_]+" placeholder="your_unique_name" value={ghostId} onChange={(event) => setGhostId(event.target.value.replace(/^@/, '').replace(/[^a-zA-Z0-9_]/g, '').toLowerCase())} /></div>
+            <p className="field-hint">Only your Ghost ID is visible when Ghost Mode is on.</p>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <button className="button-primary auth-submit" disabled={busy}>{busy ? 'Saving your profile…' : 'Create my profile'}<ArrowUpRight size={17} /></button>
+          </form>
+          <p className="legal-copy">You can change these details any time.</p>
+        </div>
+      </main>
+    )
+  }
+
+  if (!profile) return null
+
+  return (
+    <main className="app-backdrop flex">
+      <section className="app-shell" aria-label="Kotha messaging app">
+        <header className="app-header">
+          {activeThread ? (
+            <div className="conversation-header">
+              <button className="header-icon back-chat" onClick={() => setActiveThreadId(null)} aria-label="Back to chats"><ChevronLeft size={23} /></button>
+              <Avatar profile={activeThread.peer} size="small" />
+              <div className="contact-heading"><strong>{visibleName(activeThread.peer)}</strong><span><i className="online-indicator" />{activeThread.peer.mood}</span></div>
+              <button className="header-icon" aria-label="Voice call options" onClick={() => setShowCallOptions(true)}><Phone size={18} /></button>
+              <button className="header-icon" aria-label="More conversation options" onClick={() => setVanishMode(!vanishMode)}><MoreHorizontal size={20} /></button>
+            </div>
+          ) : (
+            <>
+              <div className="header-top">
+                <div><Brand compact /><p className="header-greeting">A little more personal.</p></div>
+                <div className="header-actions">
+                  <button className="header-icon" aria-label="Search" onClick={() => document.getElementById('search-people')?.focus()}><Search size={19} /></button>
+                  <button className="profile-shortcut" aria-label="Open profile" onClick={() => setTab('Profile')}><Avatar profile={profile} size="small" /></button>
+                </div>
+              </div>
+              <label className="search-field" htmlFor="search-people"><Search size={16} /><input id="search-people" placeholder="Search people or messages" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></label>
+            </>
+          )}
+        </header>
+
+        {error && <div className="app-alert" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError('')}><X size={15} /></button></div>}
+        {notice && <div className="app-notice"><span>{notice}</span><button aria-label="Dismiss notice" onClick={() => setNotice('')}><X size={15} /></button></div>}
+
+        {activeThread ? (
+          <section className="chat-view">
+            <div className="chat-context">
+              <span><LockKeyhole size={13} /> Only conversation members can access this chat</span>
+              <label className="vanish-control"><span>Vanish mode</span><Toggle checked={vanishMode} onChange={() => setVanishMode(!vanishMode)} label="Vanish mode" /></label>
+            </div>
+            <div className="messages-area">
+              {activeThread.messages.length === 0 && (
+                <div className="empty-chat"><span className="empty-chat-icon"><MessageCircle size={23} /></span><strong>It’s a little quiet here.</strong><span>Say hello to {activeThread.peer.full_name.split(' ')[0]}.</span></div>
+              )}
+              {activeThread.messages.map((item) => {
+                const own = item.sender_id === profile.id
+                return (
+                  <div className={`message-line ${own ? 'outgoing' : 'incoming'}`} key={item.id}>
+                    {!own && <Avatar profile={activeThread.peer} size="tiny" />}
+                    <div className={`message-bubble ${own ? 'bubble-own' : 'bubble-peer'} ${item.is_vanish ? 'bubble-vanish' : ''}`}>
+                      {item.image_url && <img className="message-image" src={item.image_url} alt="Shared image" />}
+                      {item.audio_url && <audio className="message-audio" controls preload="metadata" src={item.audio_url} aria-label="Voice message" />}
+                      {item.content && <p>{item.content}</p>}
+                      <span className="message-meta">{item.is_vanish && <span className="ephemeral-mark">◌ </span>}{item.is_silent && <BellOff size={10} />}{dateLabel(item.created_at)}{own && <Check size={11} />}</span>
+                    </div>
+                  </div>
+                )
+              })}
+              <div ref={chatEnd} />
+            </div>
+            <form className="message-composer" onSubmit={(event) => {
+              event.preventDefault()
+              if (voicePreview) void sendVoiceMessage(voicePreview)
+              else void sendMessage(profile.default_silent)
+            }}>
+              <input ref={imageInput} type="file" accept="image/*" hidden onChange={(event) => {
+                const file = event.target.files?.[0]
+                if (file) void sendMessage(profile.default_silent, file)
+                event.target.value = ''
+              }} />
+              <button type="button" className="composer-icon" aria-label="Attach image" disabled={isStartingVoice || isRecordingVoice || Boolean(voicePreview) || sendingVoiceMessage} onClick={() => imageInput.current?.click()}><ImagePlus size={19} /></button>
+              <button type="button" className={`voice-record-button ${isRecordingVoice ? 'recording' : ''}`} aria-label={isRecordingVoice || isStartingVoice ? 'Stop voice message recording' : 'Hold to record a voice message'} title="Hold to record; release to preview (max 2 minutes)" disabled={Boolean(voicePreview) || sendingVoiceMessage} onPointerDown={startVoicePointer} onPointerUp={endVoicePointer} onPointerLeave={endVoicePointer} onPointerCancel={endVoicePointer} onContextMenu={(event) => event.preventDefault()} onClick={voiceButtonClick}><Mic size={17} /></button>
+              {isStartingVoice || isRecordingVoice ? (
+                <div className={`voice-recording-status ${isRecordingVoice ? 'recording' : ''}`} aria-live="polite">
+                  {isRecordingVoice && <i />}
+                  <span>{isStartingVoice ? 'Starting microphone…' : `Recording ${formatDuration(voiceDuration)} / ${formatDuration(MAX_VOICE_MESSAGE_SECONDS)} · Release to preview`}</span>
+                </div>
+              ) : voicePreview ? (
+                <div className="voice-preview-control">
+                  <audio controls preload="metadata" src={voicePreview.url} aria-label="Voice message preview" />
+                  <span>{formatDuration(voicePreview.durationSeconds)}</span>
+                </div>
+              ) : (
+                <input className="composer-input" value={messageText} onChange={(event) => setMessageText(event.target.value)} onKeyDown={handleMessageKey} placeholder="Write a message…" aria-label="Message" />
+              )}
+              {!voicePreview && !isStartingVoice && !isRecordingVoice && (
+                <div className="reaction-picker-wrap" onBlur={(event) => {
+                  if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setShowEmojiPicker(false)
+                }}>
+                  {showEmojiPicker && (
+                    <div className="reaction-picker" role="dialog" aria-label="Choose an emoji to send">
+                      <div className="reaction-picker-heading"><span>Send an emoji</span><button type="button" aria-label="Close emoji picker" onClick={() => setShowEmojiPicker(false)}><X size={14} /></button></div>
+                      <div className="reaction-emoji-grid">
+                        {QUICK_EMOJIS.map((emoji) => <button type="button" key={emoji} aria-label={`Send ${emoji}`} onClick={() => {
+                          setShowEmojiPicker(false)
+                          void sendMessage(profile.default_silent, undefined, emoji)
+                        }}>{emoji}</button>)}
+                      </div>
+                    </div>
+                  )}
+                  <button type="button" className="reaction-button" aria-label="Send like. Hold to choose an emoji" onPointerDown={startLikePress} onPointerUp={endLikePress} onPointerLeave={endLikePress} onPointerCancel={endLikePress} onContextMenu={(event) => event.preventDefault()} onClick={clickLike}><ThumbsUp size={17} /></button>
+                </div>
+              )}
+              {voicePreview && <button type="button" className="composer-icon" aria-label="Discard voice message" disabled={sendingVoiceMessage} onClick={voiceRecorder.discardPreview}><X size={18} /></button>}
+              <button type="submit" className="send-button" disabled={sendingVoiceMessage || (!voicePreview && !messageText.trim())} aria-label={voicePreview ? 'Send voice message' : 'Send message'}><Send size={17} /></button>
+            </form>
+            <p className="composer-footnote">{vanishMode ? 'Vanish mode is on · messages expire after 24 hours' : `Private, always. Only you and ${activeThread.peer.full_name.split(' ')[0]} can see this chat.`}</p>
+          </section>
+        ) : tab === 'Profile' ? (
+          <ProfilePage profile={profile} updateProfile={updateProfile} signOut={signOut} onEdit={() => {
+            setDisplayName(profile.full_name)
+            setGhostId(profile.ghost_id)
+            setAvatarUrl(profile.avatar_url)
+            setScreen('setup')
+          }} />
+        ) : (
+          <div className="home-view">
+            {tab === 'Home' && (
+              <section className="moods-section">
+                <div className="section-title-row"><div><span className="section-kicker">IN THE MOMENT</span><h2>Live moods <span className="live-dot" /></h2></div><button className="text-button" onClick={startNewChat}>See all <ArrowUpRight size={13} /></button></div>
+                <div className="mood-rail">
+                  {contacts.map((person) => (
+                    <button className="mood-person" key={person.id} onClick={() => void openThread(person)}>
+                      <span className="mood-avatar-wrap"><Avatar profile={person} /><span className="mood-indicator">{moodLabel(person.mood)}</span></span>
+                      <strong>{person.full_name.split(' ')[0]}</strong><small>{person.mood}</small>
+                    </button>
+                  ))}
+                  <button className="mood-person add-mood" onClick={() => setTab('Profile')}><span className="add-mood-avatar">+</span><strong>Your mood</strong><small>Set a status</small></button>
+                </div>
+              </section>
+            )}
+            <section className="chats-section">
+              <div className="section-title-row chats-title"><div><span className="section-kicker">{tab === 'Chats' ? 'YOUR PEOPLE' : 'PICK UP WHERE YOU LEFT OFF'}</span><h2>{tab === 'Chats' ? 'All chats' : 'Your chats'}</h2></div><button className="new-chat-button" onClick={startNewChat} aria-label="Start a new chat"><MessageCircle size={17} /><span>New chat</span></button></div>
+              {tab === 'Chats' && <label className="search-field chat-search" htmlFor="chat-search"><Search size={15} /><input id="chat-search" placeholder="Search people or messages" value={search} onChange={(event) => setSearch(event.target.value)} /></label>}
+              {filteredThreads.length ? (
+                <div className="thread-list">
+                  {filteredThreads.map((thread, index) => {
+                    const last = thread.messages.at(-1)
+                    return (
+                      <button className="thread-row" key={thread.id} onClick={() => void openThread(thread.peer)}>
+                        <span className="thread-avatar-wrap"><Avatar profile={thread.peer} /><i className={`presence-dot ${index < 2 ? 'present' : ''}`} /></span>
+                        <span className="thread-main"><span className="thread-name-line"><strong>{visibleName(thread.peer)}</strong><time>{timeLabel(last?.created_at)}</time></span><span className="thread-preview">{last?.image_url ? '▧ Photo' : last?.audio_url ? '🎙 Voice message' : last?.content ?? 'Start a conversation'}</span><span className="mood-tag"><span>{moodLabel(thread.peer.mood)}</span>{thread.peer.mood}</span></span>
+                        {!!thread.unreadCount && <span className="unread-count">{thread.unreadCount > 9 ? '9+' : thread.unreadCount}</span>}
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="empty-state"><span className="empty-state-icon"><Users size={20} /></span><strong>{search ? 'No matches just yet' : 'No conversations yet'}</strong><p>{search ? 'Try another name or Ghost ID.' : 'Start a private conversation with someone you know.'}</p><button className="button-secondary" onClick={startNewChat}>Find your people <ArrowUpRight size={14} /></button></div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {!activeThread && <nav className="bottom-nav" aria-label="Main navigation">
+          {([
+            { name: 'Home' as const, Icon: MessageCircle },
+            { name: 'Chats' as const, Icon: Users },
+            { name: 'Profile' as const, Icon: UserRound },
+          ]).map(({ name, Icon }) => (
+            <button key={name} className={`nav-item ${tab === name ? 'active' : ''}`} onClick={() => { setTab(name); setSearch('') }} aria-current={tab === name ? 'page' : undefined}>
+              <span className="nav-icon-wrap"><Icon size={19} strokeWidth={tab === name ? 2.2 : 1.8} />{name === 'Chats' && threads.some((item) => item.messages.length > 0) && <i />}</span><span>{name}</span>
+            </button>
+          ))}
+        </nav>}
+
+        {showNewChat && (
+          <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowNewChat(false) }}>
+            <section className="new-chat-modal" role="dialog" aria-modal="true" aria-labelledby="new-chat-title">
+              <div className="modal-title-row"><div><span className="section-kicker">YOUR PEOPLE</span><h2 id="new-chat-title">Start a conversation</h2></div><button className="header-icon" onClick={() => setShowNewChat(false)} aria-label="Close"><X size={19} /></button></div>
+              <label className="search-field modal-search"><Search size={16} /><input autoFocus placeholder="Search by name or Ghost ID" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+              <div className="contact-list">
+                {visibleContacts.map((contact) => <button key={contact.id} className="contact-row" onClick={() => void openThread(contact)}><Avatar profile={contact} size="small" /><span><strong>{contact.full_name}</strong><small>@{contact.ghost_id} · {contact.mood}</small></span><ArrowUpRight size={16} /></button>)}
+                {!visibleContacts.length && <p className="contact-empty">No people found. Try another name.</p>}
+              </div>
+              <p className="modal-privacy"><LockKeyhole size={13} /> Only people with a Kotha profile appear here.</p>
+            </section>
+          </div>
+        )}
+        {showCallOptions && activeThread && (
+          <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowCallOptions(false) }}>
+            <section className="new-chat-modal call-options-modal" role="dialog" aria-modal="true" aria-labelledby="call-options-title">
+              <div className="modal-title-row"><div><span className="section-kicker">CALL {visibleName(activeThread.peer).toUpperCase()}</span><h2 id="call-options-title">Choose how to call</h2></div><button className="header-icon" onClick={() => setShowCallOptions(false)} aria-label="Close"><X size={19} /></button></div>
+              <button className="call-option" onClick={() => { setShowCallOptions(false); void startCall(activeThread) }}><PhoneCall size={18} /><span><strong>Internet voice call</strong><small>Call in Kotha using your microphone</small></span><ArrowUpRight size={16} /></button>
+              {!activeThread.peer.hide_phone && <button className="call-option" onClick={() => void callPhoneNumber()} disabled={startingPhoneCall}><Phone size={18} /><span><strong>Phone network call</strong><small>{startingPhoneCall ? 'Opening phone number…' : 'Open your device phone dialer'}</small></span><ArrowUpRight size={16} /></button>}
+              <p className="call-privacy"><LockKeyhole size={13} /> Public call signaling is visible to anyone who knows this conversation ID. Direct audio may reveal network addresses to the other caller and STUN service.</p>
+            </section>
+          </div>
+        )}
+        {call && (
+          <div className="modal-backdrop call-backdrop">
+            <section className="call-modal" role="dialog" aria-modal="true" aria-labelledby="active-call-title">
+              <Avatar profile={call.thread.peer} size="large" />
+              <span className="section-kicker">{call.direction === 'incoming' ? 'INCOMING VOICE CALL' : 'KOTHA VOICE CALL'}</span>
+              <h2 id="active-call-title">{visibleName(call.thread.peer)}</h2>
+              <p>{call.status === 'ringing' ? 'is calling you…' : call.status === 'calling' ? 'Calling…' : call.status === 'connected' ? 'Connected' : 'Connecting…'}</p>
+              <audio ref={remoteAudio} autoPlay playsInline />
+              {audioNeedsTap && <button className="enable-call-audio" onClick={() => void enableRemoteAudio()}>Tap to enable call audio</button>}
+              {call.direction === 'incoming' && call.status === 'ringing' ? (
+                <div className="call-actions">
+                  <button className="call-action decline" aria-label="Decline call" onClick={() => void declineCall()}><PhoneOff size={20} /></button>
+                  <button className="call-action answer" aria-label="Answer call" onClick={() => void answerCall()}><PhoneCall size={20} /></button>
+                </div>
+              ) : (
+                <div className="call-actions">
+                  <button className={`call-action mute ${call.muted ? 'muted' : ''}`} aria-label={call.muted ? 'Unmute microphone' : 'Mute microphone'} onClick={toggleMute}>{call.muted ? <MicOff size={20} /> : <Mic size={20} />}</button>
+                  <button className="call-action decline" aria-label="End call" onClick={() => void hangUp()}><PhoneOff size={20} /></button>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </section>
+      <span className="desktop-caption"><ShieldCheck size={13} /> A quieter kind of connection.</span>
+    </main>
+  )
+}

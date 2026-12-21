@@ -1,0 +1,73 @@
+# Kotha
+
+A mobile-first private messaging PWA built with React, TypeScript, Tailwind CSS, Lucide, and Supabase. It includes a local demo mode, phone OTP authentication, profile setup, live mood and privacy settings, private 1:1 conversations, image sharing, silent messages, and expiring messages.
+
+## Run locally
+
+1. Install Node.js 20 or newer.
+2. In this directory, run:
+
+   ```sh
+   npm install
+   npm run dev
+   ```
+
+3. Open the Vite URL printed in the terminal. With no Supabase environment variables, Kotha opens in local demo mode. The demo OTP is `123456`; demo profiles, moods, and chats are saved in this browser.
+
+## Connect Supabase
+
+1. Create a Supabase project.
+2. In **Project Settings → API**, copy the project URL and the **publishable/anon key**. Never put a `service_role` key in a browser app.
+3. Copy `.env.example` to `.env.local` and fill in:
+
+   ```dotenv
+   VITE_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+   VITE_SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_OR_ANON_KEY
+   ```
+
+4. Apply [`supabase/migrations/20261221000000_kotha.sql`](./supabase/migrations/20261221000000_kotha.sql), [`supabase/migrations/20261221010000_voice_calls.sql`](./supabase/migrations/20261221010000_voice_calls.sql), and [`supabase/migrations/20261221020000_voice_messages.sql`](./supabase/migrations/20261221020000_voice_messages.sql) in order in the Supabase SQL Editor (or apply them with the Supabase CLI).
+5. In **Authentication → Providers**, enable **Phone** and configure an SMS provider. Add the local and deployed app URLs under **Authentication → URL Configuration**. Supabase test phone numbers can be used during development if configured in Auth settings.
+6. Restart `npm run dev`. Turn off **Demo mode** on the login screen to test real SMS authentication.
+
+The migration creates the schema, RLS policies, storage buckets, direct-message and read-receipt RPCs, and Realtime publication entries. Profile queries intentionally omit `profiles.phone`; users' numbers are only retrieved from their own Auth session. Shared chat images use a private bucket and temporary signed URLs. The app expects the migration to have been applied before real sign-in.
+
+### Voice calls
+
+Live internet calls are available between signed-in users when both are online in the same conversation. Apply the voice-call migration above for the phone-number lookup; call signaling uses public Realtime broadcast topics and does not require policies on `realtime.messages`. Each topic is keyed by the conversation UUID, so anyone who knows that ID can subscribe to its signaling (including WebRTC setup data); do not treat signaling as private. Browsers must allow microphone access in a secure context; use HTTPS or a browser-supported local network address. Calls use direct WebRTC audio and a public STUN service, so the other caller and that STUN service may learn network addresses. Some restrictive networks also require a TURN service, which is not configured by default. The call chooser also offers the device phone dialer when the other person has turned off **Hide phone number**; their number is returned only to members of that conversation for this action. Demo mode does not support live internet calls.
+
+### Voice messages
+
+Hold the microphone button beside the image button to record; release to preview, then send or discard. Recordings stop at 2 minutes and are limited to 5 MB. Apply `20261221020000_voice_messages.sql` to add audio message storage and message playback in Supabase mode. Demo recordings are stored in the browser with the rest of the demo data. Microphone access requires a secure browser context.
+
+### Expiring messages
+
+Vanish messages receive a server-generated 24-hour expiry. When the recipient opens a conversation, the app calls `mark_vanish_viewed`; the trigger removes the viewed message. To clear messages that reach 24 hours without being opened, enable `pg_cron` in Supabase and schedule the migration's `delete_expired_vanish_messages()` function to run regularly. For example, in projects where `pg_cron` is enabled:
+
+```sql
+select cron.schedule(
+  'kotha-delete-expired-messages',
+  '*/15 * * * *',
+  $$select public.delete_expired_vanish_messages();$$
+);
+```
+
+The demo also removes expired messages in the local browser. Browser demo mode is a UI prototype and does not provide server-backed delivery or cryptographic end-to-end encryption.
+
+## Build
+
+```sh
+npm run build
+npm run preview
+```
+
+The production output is written to `dist/`.
+
+## Deploy to Netlify
+
+1. Push the project to a Git provider and import it in Netlify, or use the Netlify CLI.
+2. Set **Build command** to `npm run build` and **Publish directory** to `dist`.
+3. In **Site configuration → Environment variables**, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` with your Supabase project URL and publishable/anon key. Trigger a fresh deploy after setting them.
+4. Add the Netlify site URL (and any custom domain) to Supabase **Authentication → URL Configuration**. Set the production site URL as the Site URL.
+5. Confirm the SQL migration has run and the Phone provider is configured before testing OTP login.
+
+`public/manifest.webmanifest`, `public/kotha.svg`, and `public/sw.js` provide install metadata and an offline-cached app shell. Supabase authentication, realtime data, and private image storage still require an internet connection.
