@@ -20,6 +20,7 @@ export interface Message {
   sender_id: string
   content: string | null
   image_url: string | null
+  video_url?: string | null
   audio_url?: string | null
   is_silent: boolean
   is_vanish: boolean

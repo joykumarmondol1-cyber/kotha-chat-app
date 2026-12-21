@@ -1,6 +1,6 @@
 # Kotha
 
-A mobile-first private messaging PWA built with React, TypeScript, Tailwind CSS, Lucide, and Supabase. It includes a local demo mode, phone OTP authentication, profile setup, live mood and privacy settings, private 1:1 conversations, image sharing, silent messages, and expiring messages.
+A mobile-first private messaging PWA built with React, TypeScript, Tailwind CSS, Lucide, and Supabase. It includes a local demo mode, phone OTP authentication, profile setup, live mood and privacy settings, private 1:1 conversations, photo and video sharing, silent messages, and expiring messages.
 
 ## Run locally
 
@@ -25,11 +25,11 @@ A mobile-first private messaging PWA built with React, TypeScript, Tailwind CSS,
    VITE_SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_OR_ANON_KEY
    ```
 
-4. Apply [`supabase/migrations/20261221000000_kotha.sql`](./supabase/migrations/20261221000000_kotha.sql), [`supabase/migrations/20261221010000_voice_calls.sql`](./supabase/migrations/20261221010000_voice_calls.sql), and [`supabase/migrations/20261221020000_voice_messages.sql`](./supabase/migrations/20261221020000_voice_messages.sql) in order in the Supabase SQL Editor (or apply them with the Supabase CLI).
+4. Apply [`supabase/migrations/20261221000000_kotha.sql`](./supabase/migrations/20261221000000_kotha.sql), [`supabase/migrations/20261221010000_voice_calls.sql`](./supabase/migrations/20261221010000_voice_calls.sql), [`supabase/migrations/20261221020000_voice_messages.sql`](./supabase/migrations/20261221020000_voice_messages.sql), and [`supabase/migrations/20261222000000_video_messages.sql`](./supabase/migrations/20261222000000_video_messages.sql) in order in the Supabase SQL Editor (or apply them with the Supabase CLI).
 5. In **Authentication → Providers**, enable **Phone** and configure an SMS provider. Add the local and deployed app URLs under **Authentication → URL Configuration**. Supabase test phone numbers can be used during development if configured in Auth settings.
 6. Restart `npm run dev`. Turn off **Demo mode** on the login screen to test real SMS authentication.
 
-The migration creates the schema, RLS policies, storage buckets, direct-message and read-receipt RPCs, and Realtime publication entries. Profile queries intentionally omit `profiles.phone`; users' numbers are only retrieved from their own Auth session. Shared chat images use a private bucket and temporary signed URLs. The app expects the migration to have been applied before real sign-in.
+The migrations create the schema, RLS policies, storage buckets, direct-message and read-receipt RPCs, and Realtime publication entries. Profile queries intentionally omit `profiles.phone`; users' numbers are only retrieved from their own Auth session. Shared photos and videos use a private bucket and temporary signed URLs. The app expects all migrations to have been applied before real sign-in.
 
 ### Voice calls
 
@@ -38,6 +38,10 @@ Live internet calls are available between signed-in users when both are online i
 ### Voice messages
 
 Hold the microphone button beside the image button to record; release to preview, then send or discard. Recordings stop at 2 minutes and are limited to 5 MB. Apply `20261221020000_voice_messages.sql` to add audio message storage and message playback in Supabase mode. Demo recordings are stored in the browser with the rest of the demo data. Microphone access requires a secure browser context.
+
+### Photo and video sharing
+
+Use the attachment button to send photos or MP4, WebM, MOV, and M4V videos. Supabase uploads are limited to 5 MB; demo media is limited to 1.5 MB. Select a sent photo or video to open it in the full-screen viewer. Apply `20261222000000_video_messages.sql` to enable video storage and message playback in Supabase mode.
 
 ### Expiring messages
 

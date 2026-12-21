@@ -59,13 +59,14 @@ export function updateDemoProfile(profile: Profile, update: Partial<Profile>): P
   return { ...profile, ...update }
 }
 
-export function newDemoMessage(threadId: string, senderId: string, content: string | null, imageUrl: string | null, silent: boolean, vanish: boolean, audioUrl: string | null = null): Message {
+export function newDemoMessage(threadId: string, senderId: string, content: string | null, imageUrl: string | null, silent: boolean, vanish: boolean, audioUrl: string | null = null, videoUrl: string | null = null): Message {
   return {
     id: createUuid(),
     conversation_id: threadId,
     sender_id: senderId,
     content,
     image_url: imageUrl,
+    video_url: videoUrl,
     audio_url: audioUrl,
     is_silent: silent,
     is_vanish: vanish,

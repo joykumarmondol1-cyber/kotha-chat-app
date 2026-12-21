@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import {
   Archive, ArrowLeft, ArrowUpRight, BellOff, Camera, Check, CheckCheck, CheckSquare,
-  ChevronDown, ChevronLeft, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, Mic, MicOff,
+  ChevronDown, ChevronLeft, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, Mic, MicOff, Play,
   MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Search, Send, Settings,
   Shield, ShieldCheck, Sparkles, Star, ThumbsUp, User, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
@@ -31,6 +31,15 @@ const CHAT_WALLPAPERS: { id: ChatWallpaper; name: string; color: string }[] = [
   { id: 'sand', name: 'Sand', color: '#faf6ef' },
 ]
 const MAX_VOICE_MESSAGE_BYTES = 5 * 1024 * 1024
+const MAX_CHAT_MEDIA_BYTES = 5 * 1024 * 1024
+const DEMO_MEDIA_LIMIT_BYTES = 1_500_000
+const SUPPORTED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v'])
+const VIDEO_TYPE_BY_EXTENSION: Record<string, string> = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+}
 
 const seedDemo = readDemoData()
 const savedProfileComplete = Boolean(seedDemo.currentProfile?.full_name && seedDemo.currentProfile.ghost_id)
@@ -111,6 +120,7 @@ export default function App() {
   const [chatSearchQuery, setChatSearchQuery] = useState('')
   const [mutedConversationIds, setMutedConversationIds] = useState<string[]>([])
   const [chatWallpapers, setChatWallpapers] = useState<Record<string, ChatWallpaper>>({})
+  const [fullscreenMedia, setFullscreenMedia] = useState<{ kind: 'image' | 'video'; src: string } | null>(null)
   const [showCallOptions, setShowCallOptions] = useState(false)
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   const [startingPhoneCall, setStartingPhoneCall] = useState(false)
@@ -136,7 +146,7 @@ export default function App() {
     return !query || item.content?.toLowerCase().includes(query)
   }) ?? []
   const sharedItems = activeThread?.messages.filter((item) =>
-    Boolean(item.image_url || item.audio_url || (item.content && /https?:\/\/\S+/i.test(item.content)))) ?? []
+    Boolean(item.image_url || item.video_url || item.audio_url || (item.content && /https?:\/\/\S+/i.test(item.content)))) ?? []
 
   useEffect(() => {
     if (!showChatMenu) return
@@ -183,6 +193,15 @@ export default function App() {
   useEffect(() => {
     if (chatSearchOpen) chatSearchInputRef.current?.focus()
   }, [chatSearchOpen])
+
+  useEffect(() => {
+    if (!fullscreenMedia) return
+    function handleEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') setFullscreenMedia(null)
+    }
+    document.addEventListener('keydown', handleEscape)
+    return () => document.removeEventListener('keydown', handleEscape)
+  }, [fullscreenMedia])
 
   const filteredThreads = useMemo(() => threads.filter((thread) => {
     const query = search.toLowerCase().trim()
@@ -296,6 +315,11 @@ export default function App() {
             const { data, error: signedError } = await supabase.storage.from('chat-images').createSignedUrl(item.image_url, 3600)
             if (signedError) console.warn('Could not create a temporary link for a shared image.', signedError)
             else signedItem = { ...signedItem, image_url: data.signedUrl }
+          }
+          if (item.video_url && supabase) {
+            const { data, error: signedError } = await supabase.storage.from('chat-images').createSignedUrl(item.video_url, 3600)
+            if (signedError) console.warn('Could not create a temporary link for a shared video.', signedError)
+            else signedItem = { ...signedItem, video_url: data.signedUrl }
           }
           if (item.audio_url && supabase) {
             const { data, error: signedError } = await supabase.storage.from('chat-images').createSignedUrl(item.audio_url, 3600)
@@ -593,55 +617,82 @@ export default function App() {
     setShowPeerProfile(false)
     setShowMediaPanel(false)
     setShowWallpaperPicker(false)
+    setFullscreenMedia(null)
     setChatSearchOpen(false)
     setChatSearchQuery('')
     setShowNewChat(false)
     setTab('Chats')
   }
 
-  async function sendMessage(silent: boolean, imageFile?: File, contentOverride?: string) {
+  async function sendMessage(silent: boolean, mediaFile?: File, contentOverride?: string) {
     const content = contentOverride === undefined ? messageText.trim() || null : contentOverride
-    if (!profile || !activeThread || (!content && !imageFile)) return
+    if (!profile || !activeThread || (!content && !mediaFile)) return
     setError('')
     if (contentOverride === undefined) setMessageText('')
     let imageUrl: string | null = null
+    let videoUrl: string | null = null
     let imagePath: string | null = null
+    let videoPath: string | null = null
+    let mediaPath: string | null = null
     try {
-      if (imageFile) {
+      if (mediaFile) {
+        const fileType = mediaFile.type.toLowerCase()
+        const extension = mediaFile.name.split('.').pop()?.toLowerCase() ?? ''
+        const inferredVideoType = VIDEO_TYPE_BY_EXTENSION[extension]
+        const mediaType = !fileType || fileType === 'application/octet-stream' ? inferredVideoType ?? fileType : fileType
+        const isVideo = mediaType.startsWith('video/')
+        if (!mediaType.startsWith('image/') && !isVideo) throw new Error('Choose an image or video file to share.')
+        if (isVideo && !SUPPORTED_VIDEO_TYPES.has(mediaType)) throw new Error('Use an MP4, WebM, MOV, or M4V video.')
+        const maxFileSize = realMode ? MAX_CHAT_MEDIA_BYTES : DEMO_MEDIA_LIMIT_BYTES
+        if (mediaFile.size > maxFileSize) throw new Error(realMode ? 'Photos and videos must be smaller than 5 MB.' : 'Demo photos and videos must be smaller than 1.5 MB.')
         if (realMode && supabase) {
-          const path = `${activeThread.id}/${profile.id}/${createUuid()}-${imageFile.name.replace(/[^\w.-]/g, '_')}`
-          const { error: uploadError } = await supabase.storage.from('chat-images').upload(path, imageFile, { contentType: imageFile.type })
+          const path = `${activeThread.id}/${profile.id}/${createUuid()}-${mediaFile.name.replace(/[^\w.-]/g, '_')}`
+          const { error: uploadError } = await supabase.storage.from('chat-images').upload(path, mediaFile, { contentType: mediaType })
           if (uploadError) throw uploadError
-          imagePath = path
+          mediaPath = path
+          if (isVideo) videoPath = path
+          else imagePath = path
           const { data, error: signedError } = await supabase.storage.from('chat-images').createSignedUrl(path, 3600)
           if (signedError) throw signedError
-          imageUrl = data.signedUrl
+          if (isVideo) videoUrl = data.signedUrl
+          else imageUrl = data.signedUrl
         } else {
-          if (imageFile.size > 1_500_000) throw new Error('Demo images must be smaller than 1.5 MB.')
           imageUrl = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader()
             reader.onload = () => resolve(String(reader.result))
-            reader.onerror = () => reject(new Error('Could not read the selected image.'))
-            reader.readAsDataURL(imageFile)
+            reader.onerror = () => reject(new Error('Could not read the selected media file.'))
+            reader.readAsDataURL(mediaFile)
           })
+          if (isVideo) {
+            videoUrl = imageUrl
+            imageUrl = null
+          }
         }
       }
       const isVanish = vanishMode
       if (realMode && supabase) {
         const { data, error: insertError } = await supabase.from('messages').insert({
-          conversation_id: activeThread.id, sender_id: profile.id, content, image_url: imagePath,
+          conversation_id: activeThread.id, sender_id: profile.id, content, image_url: imagePath, video_url: videoPath,
           is_silent: silent || profile.default_silent, is_vanish: isVanish,
           expires_at: isVanish ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : null,
         }).select().single()
         if (insertError) throw insertError
         setThreads((current) => current.map((thread) => thread.id === activeThread.id
-          ? { ...thread, messages: [...thread.messages, { ...(data as Message), image_url: imageUrl }] } : thread))
+          ? { ...thread, messages: [...thread.messages, { ...(data as Message), image_url: imageUrl, video_url: videoUrl }] } : thread))
       } else {
-        const nextMessage = newDemoMessage(activeThread.id, profile.id, content, imageUrl, silent || profile.default_silent, isVanish)
+        const nextMessage = newDemoMessage(activeThread.id, profile.id, content, imageUrl, silent || profile.default_silent, isVanish, null, videoUrl)
         setThreads((current) => current.map((thread) => thread.id === activeThread.id
           ? { ...thread, messages: [...thread.messages, nextMessage] } : thread))
       }
     } catch (reason) {
+      if (mediaPath && realMode && supabase) {
+        try {
+          const { error: cleanupError } = await supabase.storage.from('chat-images').remove([mediaPath])
+          if (cleanupError) console.warn('Could not remove an unsent media file from storage.', cleanupError)
+        } catch (cleanupReason) {
+          console.warn('Could not remove an unsent media file from storage.', cleanupReason)
+        }
+      }
       setErrorMessage(reason, 'Your message could not be sent.')
       if (content && contentOverride === undefined) setMessageText(content)
     }
@@ -986,6 +1037,7 @@ export default function App() {
                 setShowPeerProfile(false)
                 setShowMediaPanel(false)
                 setShowWallpaperPicker(false)
+                setFullscreenMedia(null)
                 setChatSearchOpen(false)
                 setChatSearchQuery('')
               }} aria-label="Back to chats"><ChevronLeft size={23} /></button>
@@ -1057,7 +1109,8 @@ export default function App() {
                   <div className={`message-line ${own ? 'outgoing' : 'incoming'}`} key={item.id}>
                     {!own && <Avatar profile={activeThread.peer} size="tiny" />}
                     <div className={`message-bubble ${own ? 'bubble-own' : 'bubble-peer'} ${item.is_vanish ? 'bubble-vanish' : ''}`}>
-                      {item.image_url && <img className="message-image" src={item.image_url} alt="Shared image" />}
+                      {item.image_url && <button type="button" className="message-media-button" aria-label="View image full screen" onClick={() => { if (item.image_url) setFullscreenMedia({ kind: 'image', src: item.image_url }) }}><img className="message-image" src={item.image_url} alt="Shared image" /></button>}
+                      {item.video_url && <button type="button" className="message-media-button video-message-button" aria-label="Play video full screen" onClick={() => { if (item.video_url) setFullscreenMedia({ kind: 'video', src: item.video_url }) }}><video className="message-video" src={item.video_url} muted preload="metadata" playsInline /><span className="video-play-overlay"><Play size={22} fill="currentColor" /></span></button>}
                       {item.audio_url && <audio className="message-audio" controls preload="metadata" src={item.audio_url} aria-label="Voice message" />}
                       {item.content && <p>{item.content}</p>}
                       <span className="message-meta">{item.is_vanish && <span className="ephemeral-mark">◌ </span>}{item.is_silent && <BellOff size={10} />}{dateLabel(item.created_at)}{own && <Check size={11} />}</span>
@@ -1072,12 +1125,12 @@ export default function App() {
               if (voicePreview) void sendVoiceMessage(voicePreview)
               else void sendMessage(profile.default_silent)
             }}>
-              <input ref={imageInput} type="file" accept="image/*" hidden onChange={(event) => {
+              <input ref={imageInput} type="file" accept="image/*,video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v" hidden onChange={(event) => {
                 const file = event.target.files?.[0]
                 if (file) void sendMessage(profile.default_silent, file)
                 event.target.value = ''
               }} />
-              <button type="button" className="composer-icon" aria-label="Attach image" disabled={isStartingVoice || isRecordingVoice || Boolean(voicePreview) || sendingVoiceMessage} onClick={() => imageInput.current?.click()}><ImagePlus size={19} /></button>
+              <button type="button" className="composer-icon" aria-label="Attach image or video" title={`Share a photo or video (max ${demoMode ? '1.5' : '5'} MB)`} disabled={isStartingVoice || isRecordingVoice || Boolean(voicePreview) || sendingVoiceMessage} onClick={() => imageInput.current?.click()}><ImagePlus size={19} /></button>
               <button type="button" className={`voice-record-button ${isRecordingVoice ? 'recording' : ''}`} aria-label={isRecordingVoice || isStartingVoice ? 'Stop voice message recording' : 'Hold to record a voice message'} title="Hold to record; release to preview (max 2 minutes)" disabled={Boolean(voicePreview) || sendingVoiceMessage} onPointerDown={startVoicePointer} onPointerUp={endVoicePointer} onPointerLeave={endVoicePointer} onPointerCancel={endVoicePointer} onContextMenu={(event) => event.preventDefault()} onClick={voiceButtonClick}><Mic size={17} /></button>
               {isStartingVoice || isRecordingVoice ? (
                 <div className={`voice-recording-status ${isRecordingVoice ? 'recording' : ''}`} aria-live="polite">
@@ -1180,7 +1233,7 @@ export default function App() {
                     return (
                       <button className="thread-row" key={thread.id} onClick={() => void openThread(thread.peer)}>
                         <span className="thread-avatar-wrap"><Avatar profile={thread.peer} /><i className={`presence-dot ${index < 2 ? 'present' : ''}`} /></span>
-                        <span className="thread-main"><span className="thread-name-line"><strong>{visibleName(thread.peer)}</strong><time>{timeLabel(last?.created_at)}</time></span><span className="thread-preview">{last?.image_url ? '▧ Photo' : last?.audio_url ? '🎙 Voice message' : last?.content ?? 'Start a conversation'}</span><span className="mood-tag"><span>{moodLabel(thread.peer.mood)}</span>{thread.peer.mood}</span></span>
+                        <span className="thread-main"><span className="thread-name-line"><strong>{visibleName(thread.peer)}</strong><time>{timeLabel(last?.created_at)}</time></span><span className="thread-preview">{last?.video_url ? '▶ Video' : last?.image_url ? '▧ Photo' : last?.audio_url ? '🎙 Voice message' : last?.content ?? 'Start a conversation'}</span><span className="mood-tag"><span>{moodLabel(thread.peer.mood)}</span>{thread.peer.mood}</span></span>
                         {!!thread.unreadCount && <span className="unread-count">{thread.unreadCount > 9 ? '9+' : thread.unreadCount}</span>}
                       </button>
                     )
@@ -1247,7 +1300,8 @@ export default function App() {
               <div className="shared-items-list">
                 {sharedItems.length ? sharedItems.slice().reverse().map((item) => (
                   <div className="shared-item" key={item.id}>
-                    {item.image_url && <a href={item.image_url} target="_blank" rel="noreferrer"><img src={item.image_url} alt="Shared in chat" /></a>}
+                    {item.image_url && <button type="button" className="shared-media-preview" aria-label="View shared image full screen" onClick={() => { if (item.image_url) setFullscreenMedia({ kind: 'image', src: item.image_url }) }}><img src={item.image_url} alt="Shared in chat" /></button>}
+                    {item.video_url && <button type="button" className="shared-media-preview shared-video-preview" aria-label="Play shared video full screen" onClick={() => { if (item.video_url) setFullscreenMedia({ kind: 'video', src: item.video_url }) }}><video src={item.video_url} muted preload="metadata" playsInline /><span className="video-play-overlay"><Play size={22} fill="currentColor" /></span></button>}
                     {item.audio_url && <audio controls preload="metadata" src={item.audio_url} aria-label="Shared voice message" />}
                     {item.content?.match(/https?:\/\/[^\s]+/g)?.map((url, index) => <a className="shared-link" href={url} target="_blank" rel="noreferrer" key={`${item.id}-${index}`}>{url}</a>)}
                     <small>{dateLabel(item.created_at)}</small>
@@ -1270,6 +1324,16 @@ export default function App() {
                   </button>
                 ))}
               </div>
+            </section>
+          </div>
+        )}
+        {fullscreenMedia && (
+          <div className="media-lightbox" onClick={() => setFullscreenMedia(null)}>
+            <section className="media-lightbox-content" role="dialog" aria-modal="true" aria-label={fullscreenMedia.kind === 'image' ? 'Full-screen image' : 'Full-screen video'} onClick={(event) => event.stopPropagation()}>
+              <button type="button" className="media-lightbox-close" aria-label="Close full-screen media" onClick={() => setFullscreenMedia(null)}><X size={21} /></button>
+              {fullscreenMedia.kind === 'image'
+                ? <img src={fullscreenMedia.src} alt="Full-screen shared image" />
+                : <video src={fullscreenMedia.src} controls autoPlay playsInline />}
             </section>
           </div>
         )}
