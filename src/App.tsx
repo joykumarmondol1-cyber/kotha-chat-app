@@ -3,7 +3,7 @@ import {
   Archive, ArrowLeft, ArrowUpRight, BellOff, Camera, Check, CheckCheck, CheckSquare,
   ChevronDown, ChevronLeft, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, Mic, MicOff,
   MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Search, Send, Settings,
-  Shield, ShieldCheck, Sparkles, Star, ThumbsUp, User, UserRound, Users, X,
+  Shield, ShieldCheck, Sparkles, Star, ThumbsUp, User, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { createDemoThread, moodLabel, newDemoMessage, readDemoData, saveDemoData } from './lib/demo'
@@ -124,6 +124,7 @@ export default function App() {
   const activeChatMenuTriggerRef = useRef<HTMLButtonElement>(null)
   const chatSearchInputRef = useRef<HTMLInputElement>(null)
   const chatEnd = useRef<HTMLDivElement>(null)
+  const localVideo = useRef<HTMLVideoElement>(null)
   const emojiPressTimer = useRef<number | null>(null)
   const longPressTriggered = useRef(false)
   const authUserId = useRef<string | null>(null)
@@ -199,7 +200,7 @@ export default function App() {
     setActiveThreadId(thread.id)
     setTab('Chats')
   }, [])
-  const { call, startCall, answerCall, declineCall, hangUp, toggleMute, remoteAudio, audioNeedsTap, enableRemoteAudio } = useVoiceCall({
+  const { call, startCall, answerCall, declineCall, hangUp, toggleMute, toggleVideo, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio } = useVoiceCall({
     userId: profile?.id ?? '',
     threads,
     enabled: realMode && Boolean(profile && !profile.is_demo),
@@ -209,6 +210,16 @@ export default function App() {
   })
   const voiceRecorder = useVoiceMessageRecorder({ onError: reportCallError, onNotice: setNotice })
   const { isStarting: isStartingVoice, isRecording: isRecordingVoice, elapsedSeconds: voiceDuration, preview: voicePreview } = voiceRecorder
+
+  useEffect(() => {
+    const video = localVideo.current
+    if (!video || !localStream) return
+    video.srcObject = localStream
+    void video.play().catch((reason: unknown) => setErrorMessage(reason, 'Could not play your camera preview.'))
+    return () => {
+      if (video.srcObject === localStream) video.srcObject = null
+    }
+  }, [localStream])
 
   useEffect(() => () => {
     if (emojiPressTimer.current !== null) window.clearTimeout(emojiPressTimer.current)
@@ -1212,6 +1223,7 @@ export default function App() {
             <section className="new-chat-modal call-options-modal" role="dialog" aria-modal="true" aria-labelledby="call-options-title">
               <div className="modal-title-row"><div><span className="section-kicker">CALL {visibleName(activeThread.peer).toUpperCase()}</span><h2 id="call-options-title">Choose how to call</h2></div><button className="header-icon" onClick={() => setShowCallOptions(false)} aria-label="Close"><X size={19} /></button></div>
               <button className="call-option" onClick={() => { setShowCallOptions(false); void startCall(activeThread) }}><PhoneCall size={18} /><span><strong>Internet voice call</strong><small>Call in Kotha using your microphone</small></span><ArrowUpRight size={16} /></button>
+              <button className="call-option" onClick={() => { setShowCallOptions(false); void startCall(activeThread, 'video') }}><Video size={18} /><span><strong>Video call</strong><small>Call with your camera and microphone</small></span><ArrowUpRight size={16} /></button>
               {!activeThread.peer.hide_phone && <button className="call-option" onClick={() => void callPhoneNumber()} disabled={startingPhoneCall}><Phone size={18} /><span><strong>Phone network call</strong><small>{startingPhoneCall ? 'Opening phone number…' : 'Open your device phone dialer'}</small></span><ArrowUpRight size={16} /></button>}
               <p className="call-privacy"><LockKeyhole size={13} /> Public call signaling is visible to anyone who knows this conversation ID. Direct audio may reveal network addresses to the other caller and STUN service.</p>
             </section>
@@ -1263,12 +1275,17 @@ export default function App() {
         )}
         {call && (
           <div className="modal-backdrop call-backdrop">
-            <section className="call-modal" role="dialog" aria-modal="true" aria-labelledby="active-call-title">
-              <Avatar profile={call.thread.peer} size="large" />
-              <span className="section-kicker">{call.direction === 'incoming' ? 'INCOMING VOICE CALL' : 'KOTHA VOICE CALL'}</span>
+            <section className={`call-modal ${call.media === 'video' ? 'video-call-modal' : ''}`} role="dialog" aria-modal="true" aria-labelledby="active-call-title">
+              {call.media === 'video' ? (
+                <div className="video-call-stage">
+                  {remoteStream ? <video ref={remoteVideo} className="remote-call-video" autoPlay playsInline aria-label="Remote video" /> : <div className="video-call-placeholder"><Avatar profile={call.thread.peer} size="large" /></div>}
+                  {localStream && <video ref={localVideo} className="local-call-video" muted autoPlay playsInline aria-label="Your camera preview" />}
+                </div>
+              ) : <Avatar profile={call.thread.peer} size="large" />}
+              <span className="section-kicker">{call.direction === 'incoming' ? `INCOMING ${call.media === 'video' ? 'VIDEO' : 'VOICE'} CALL` : `KOTHA ${call.media === 'video' ? 'VIDEO' : 'VOICE'} CALL`}</span>
               <h2 id="active-call-title">{visibleName(call.thread.peer)}</h2>
               <p>{call.status === 'ringing' ? 'is calling you…' : call.status === 'calling' ? 'Calling…' : call.status === 'connected' ? 'Connected' : 'Connecting…'}</p>
-              <audio ref={remoteAudio} autoPlay playsInline />
+              {call.media === 'audio' && <audio ref={remoteAudio} autoPlay playsInline />}
               {audioNeedsTap && <button className="enable-call-audio" onClick={() => void enableRemoteAudio()}>Tap to enable call audio</button>}
               {call.direction === 'incoming' && call.status === 'ringing' ? (
                 <div className="call-actions">
@@ -1278,6 +1295,7 @@ export default function App() {
               ) : (
                 <div className="call-actions">
                   <button className={`call-action mute ${call.muted ? 'muted' : ''}`} aria-label={call.muted ? 'Unmute microphone' : 'Mute microphone'} onClick={toggleMute}>{call.muted ? <MicOff size={20} /> : <Mic size={20} />}</button>
+                  {call.media === 'video' && <button className={`call-action video ${call.videoMuted ? 'muted' : ''}`} aria-label={call.videoMuted ? 'Turn camera on' : 'Turn camera off'} onClick={toggleVideo}>{call.videoMuted ? <VideoOff size={20} /> : <Video size={20} />}</button>}
                   <button className="call-action decline" aria-label="End call" onClick={() => void hangUp()}><PhoneOff size={20} /></button>
                 </div>
               )}

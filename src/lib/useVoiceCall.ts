@@ -7,6 +7,7 @@ import { createUuid } from './uuid'
 type SignalKind = 'offer' | 'answer' | 'candidate' | 'reject' | 'hangup'
 type CallStatus = 'ringing' | 'calling' | 'connecting' | 'connected'
 type CallDirection = 'incoming' | 'outgoing'
+type CallMedia = 'audio' | 'video'
 
 interface CallSignal {
   callId: string
@@ -14,6 +15,7 @@ interface CallSignal {
   fromId: string
   toId: string
   kind: SignalKind
+  media?: CallMedia
   description?: RTCSessionDescriptionInit
   candidate?: RTCIceCandidateInit
 }
@@ -22,7 +24,9 @@ interface CallView {
   thread: Thread
   direction: CallDirection
   status: CallStatus
+  media: CallMedia
   muted: boolean
+  videoMuted: boolean
 }
 
 interface CallSession {
@@ -54,13 +58,16 @@ function isCallSignal(value: unknown): value is CallSignal {
     && typeof signal.fromId === 'string'
     && typeof signal.toId === 'string'
     && ['offer', 'answer', 'candidate', 'reject', 'hangup'].includes(signal.kind ?? '')
+    && (signal.media === undefined || signal.media === 'audio' || signal.media === 'video')
 }
 
 export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, onNotice }: UseVoiceCallOptions) {
   const [call, setCall] = useState<CallView | null>(null)
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null)
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null)
   const [audioNeedsTap, setAudioNeedsTap] = useState(false)
   const remoteAudio = useRef<HTMLAudioElement>(null)
+  const remoteVideo = useRef<HTMLVideoElement>(null)
   const channels = useRef(new Map<string, RealtimeChannel>())
   const channelOwnerId = useRef<string | null>(null)
   const channelReady = useRef(new Set<string>())
@@ -113,7 +120,9 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     current.peerConnection?.close()
     current.localStream?.getTracks().forEach((track) => track.stop())
     if (remoteAudio.current) remoteAudio.current.srcObject = null
+    if (remoteVideo.current) remoteVideo.current.srcObject = null
     setRemoteStream(null)
+    setLocalStream(null)
     setAudioNeedsTap(false)
     session.current = null
     setCall(null)
@@ -135,6 +144,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
         fromId: userId,
         toId: current.view.thread.peer.id,
         kind,
+        media: current.view.media,
         ...details,
       } satisfies CallSignal,
     })
@@ -174,7 +184,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
       if (session.current !== current) return
       if (peerConnection.connectionState === 'connected') updateSession(current, { status: 'connected' })
       if (peerConnection.connectionState === 'failed') {
-        callbacks.current.onNotice('The voice call could not connect. Check your network and try again.')
+        callbacks.current.onNotice('The call could not connect. Check your network and try again.')
         closeSession(current)
       }
     }
@@ -192,7 +202,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
         if (current.callId !== payload.callId) {
           const busyCall: CallSession = {
             callId: payload.callId,
-            view: { thread, direction: 'incoming', status: 'ringing', muted: false },
+            view: { thread, direction: 'incoming', status: 'ringing', media: payload.media ?? 'audio', muted: false, videoMuted: false },
             pendingCandidates: [],
             pendingLocalCandidates: [],
             localDescriptionSent: false,
@@ -204,7 +214,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
       if (!payload.description) return
       const incoming: CallSession = {
         callId: payload.callId,
-        view: { thread, direction: 'incoming', status: 'ringing', muted: false },
+        view: { thread, direction: 'incoming', status: 'ringing', media: payload.media ?? 'audio', muted: false, videoMuted: false },
         offer: payload.description,
         pendingCandidates: [],
         pendingLocalCandidates: [],
@@ -237,7 +247,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
       return
     }
     if (payload.kind === 'reject') {
-      callbacks.current.onNotice('The voice call was declined or could not be answered.')
+      callbacks.current.onNotice('The call was declined or could not be answered.')
       closeSession(current)
       return
     }
@@ -328,40 +338,41 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     }
   }, [closeSession, enabled, topicKey, userId])
 
-  const startCall = useCallback(async (thread: Thread) => {
+  const startCall = useCallback(async (thread: Thread, media: CallMedia = 'audio') => {
     if (!enabled || !supabase) {
-      callbacks.current.onError(new Error('Live voice calls require a signed-in Supabase account.'), 'Voice calls are unavailable in demo mode.')
+      callbacks.current.onError(new Error('Live calls require a signed-in Supabase account.'), 'Calls are unavailable in demo mode.')
       return
     }
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      callbacks.current.onError(new Error('Microphone access requires a secure browser context.'), 'Allow microphone access over HTTPS or a supported local network address.')
+      const message = media === 'video' ? 'Camera and microphone access requires a secure browser context.' : 'Microphone access requires a secure browser context.'
+      callbacks.current.onError(new Error(message), media === 'video' ? 'Allow camera and microphone access over HTTPS or a supported local network address.' : 'Allow microphone access over HTTPS or a supported local network address.')
       return
     }
     if (session.current) {
-      callbacks.current.onError(new Error('A voice call is already active.'), 'End the current call before starting another.')
+      callbacks.current.onError(new Error('A call is already active.'), 'End the current call before starting another.')
       return
     }
-    callbacks.current.onNotice('Connecting to voice call service…')
+    callbacks.current.onNotice(`Connecting to ${media === 'video' ? 'video' : 'voice'} call service…`)
     try {
       await waitForChannelReady(thread.id)
     } catch (reason) {
       callbacks.current.onNotice('')
-      callbacks.current.onError(reason, 'Voice calling could not connect to Supabase Realtime.')
+      callbacks.current.onError(reason, 'Calling could not connect to Supabase Realtime.')
       return
     }
     callbacks.current.onNotice('')
 
     let localStream: MediaStream
     try {
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: media === 'video' })
     } catch (reason) {
-      callbacks.current.onError(reason, 'Microphone access was denied or unavailable.')
+      callbacks.current.onError(reason, media === 'video' ? 'Camera or microphone access was denied or unavailable.' : 'Microphone access was denied or unavailable.')
       return
     }
 
     const current: CallSession = {
       callId: createUuid(),
-      view: { thread, direction: 'outgoing', status: 'calling', muted: false },
+      view: { thread, direction: 'outgoing', status: 'calling', media, muted: false, videoMuted: false },
       localStream,
       pendingCandidates: [],
       pendingLocalCandidates: [],
@@ -369,6 +380,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     }
     session.current = current
     setCall(current.view)
+    setLocalStream(localStream)
     try {
       const peerConnection = createPeerConnection(current)
       const offer = await peerConnection.createOffer()
@@ -388,7 +400,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
       }, 45_000)
     } catch (reason) {
       closeSession(current)
-      callbacks.current.onError(reason, 'Could not start the voice call.')
+      callbacks.current.onError(reason, `Could not start the ${media} call.`)
     }
   }, [closeSession, createPeerConnection, enabled, sendSignal, waitForChannelReady])
 
@@ -396,12 +408,14 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     const current = session.current
     if (!current || current.view.direction !== 'incoming' || !current.offer) return
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      callbacks.current.onError(new Error('Microphone access requires a secure browser context.'), 'Allow microphone access over HTTPS or a supported local network address.')
+      const message = current.view.media === 'video' ? 'Camera and microphone access requires a secure browser context.' : 'Microphone access requires a secure browser context.'
+      callbacks.current.onError(new Error(message), current.view.media === 'video' ? 'Allow camera and microphone access over HTTPS or a supported local network address.' : 'Allow microphone access over HTTPS or a supported local network address.')
       return
     }
     if (current.timeout) window.clearTimeout(current.timeout)
     try {
-      current.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      current.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: current.view.media === 'video' })
+      setLocalStream(current.localStream)
       const peerConnection = createPeerConnection(current)
       await peerConnection.setRemoteDescription(current.offer)
       await drainCandidates(current)
@@ -420,7 +434,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
         callbacks.current.onError(signalReason, 'Could not notify the caller.')
       }
       closeSession(current)
-      callbacks.current.onError(reason, 'Could not answer the voice call.')
+      callbacks.current.onError(reason, current.view.media === 'video' ? 'Could not answer the video call.' : 'Could not answer the voice call.')
     }
   }, [closeSession, createPeerConnection, drainCandidates, sendSignal, updateSession])
 
@@ -456,18 +470,29 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     updateSession(current, { muted })
   }, [updateSession])
 
+  const toggleVideo = useCallback(() => {
+    const current = session.current
+    if (!current || current.view.media !== 'video') return
+    const videoMuted = !current.view.videoMuted
+    current.localStream?.getVideoTracks().forEach((track) => { track.enabled = !videoMuted })
+    updateSession(current, { videoMuted })
+  }, [updateSession])
+
   useEffect(() => {
-    if (!remoteAudio.current || !remoteStream) return
-    remoteAudio.current.srcObject = remoteStream
-    void remoteAudio.current.play()
+    if (!remoteStream) return
+    const remoteMedia = call?.media === 'video' ? remoteVideo.current : remoteAudio.current
+    if (!remoteMedia) return
+    remoteMedia.srcObject = remoteStream
+    void remoteMedia.play()
       .then(() => setAudioNeedsTap(false))
       .catch(() => setAudioNeedsTap(true))
-  }, [remoteStream])
+  }, [call?.media, remoteStream])
 
   const enableRemoteAudio = useCallback(async () => {
-    if (!remoteAudio.current) return
+    const remoteMedia = session.current?.view.media === 'video' ? remoteVideo.current : remoteAudio.current
+    if (!remoteMedia) return
     try {
-      await remoteAudio.current.play()
+      await remoteMedia.play()
       setAudioNeedsTap(false)
     } catch (reason) {
       setAudioNeedsTap(true)
@@ -475,5 +500,5 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     }
   }, [])
 
-  return { call, startCall, answerCall, declineCall, hangUp, toggleMute, remoteAudio, audioNeedsTap, enableRemoteAudio }
+  return { call, startCall, answerCall, declineCall, hangUp, toggleMute, toggleVideo, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio }
 }
