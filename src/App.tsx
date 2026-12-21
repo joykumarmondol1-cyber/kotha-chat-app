@@ -88,6 +88,21 @@ function visibleName(profile: Profile) {
   return profile.hide_phone ? `@${profile.ghost_id}` : profile.full_name
 }
 
+function parseExactContactLookup(value: string) {
+  const query = value.trim()
+  if (!query) return null
+  if (query.startsWith('@')) {
+    const username = query.slice(1).toLowerCase()
+    return /^[a-z0-9_]{3,24}$/.test(username) ? { kind: 'username' as const, value: username } : null
+  }
+  if (/^\+?[\d\s().-]+$/.test(query)) {
+    const phone = query.replace(/\D/g, '')
+    return phone.length >= 7 && phone.length <= 15 ? { kind: 'phone' as const, value: phone } : null
+  }
+  const username = query.toLowerCase()
+  return /^[a-z0-9_]{3,24}$/.test(username) ? { kind: 'username' as const, value: username } : null
+}
+
 export default function App() {
   const [demoData, setDemoData] = useState<DemoData>(seedDemo)
   const [screen, setScreen] = useState<Screen>(savedProfileComplete ? 'app' : seedDemo.currentProfile ? 'setup' : 'login')
@@ -105,6 +120,14 @@ export default function App() {
   const [ghostId, setGhostId] = useState(seedDemo.currentProfile?.ghost_id ?? '')
   const [avatarUrl, setAvatarUrl] = useState<string | null>(seedDemo.currentProfile?.avatar_url ?? null)
   const [search, setSearch] = useState('')
+  const [threadSearch, setThreadSearch] = useState('')
+  const [newChatSearch, setNewChatSearch] = useState('')
+  const [topSearchResult, setTopSearchResult] = useState<Profile | null>(null)
+  const [newChatSearchResult, setNewChatSearchResult] = useState<Profile | null>(null)
+  const [topSearchBusy, setTopSearchBusy] = useState(false)
+  const [newChatSearchBusy, setNewChatSearchBusy] = useState(false)
+  const [topSearchError, setTopSearchError] = useState('')
+  const [newChatSearchError, setNewChatSearchError] = useState('')
   const [messageText, setMessageText] = useState('')
   const [vanishMode, setVanishMode] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -133,6 +156,10 @@ export default function App() {
   const activeChatMenuRef = useRef<HTMLDivElement>(null)
   const activeChatMenuTriggerRef = useRef<HTMLButtonElement>(null)
   const chatSearchInputRef = useRef<HTMLInputElement>(null)
+  const topSearchTimer = useRef<number | null>(null)
+  const newChatSearchTimer = useRef<number | null>(null)
+  const topSearchRequest = useRef(0)
+  const newChatSearchRequest = useRef(0)
   const chatEnd = useRef<HTMLDivElement>(null)
   const localVideo = useRef<HTMLVideoElement>(null)
   const emojiPressTimer = useRef<number | null>(null)
@@ -204,10 +231,10 @@ export default function App() {
   }, [fullscreenMedia])
 
   const filteredThreads = useMemo(() => threads.filter((thread) => {
-    const query = search.toLowerCase().trim()
+    const query = threadSearch.toLowerCase().trim()
     return !query || thread.peer.full_name.toLowerCase().includes(query) || thread.peer.ghost_id.toLowerCase().includes(query) ||
       thread.messages.at(-1)?.content?.toLowerCase().includes(query)
-  }), [threads, search])
+  }), [threads, threadSearch])
 
   const setErrorMessage = (reason: unknown, fallback: string) => {
     setError(reason instanceof Error ? reason.message : fallback)
@@ -268,18 +295,14 @@ export default function App() {
       const { data: user } = await supabase.auth.getUser()
       const newProfile = blankProfile(userId, user.user?.phone ?? pendingPhone)
       setProfile(newProfile)
+      setContacts([])
       setDisplayName('')
       setGhostId('')
       setScreen('setup')
       return
     }
 
-    const { data: allProfiles, error: profilesError } = await supabase.from('profiles')
-      .select('id,ghost_id,full_name,avatar_url,mood,hide_phone,default_silent,default_vanish,updated_at')
-      .neq('id', userId)
-      .limit(100)
-    if (profilesError) throw profilesError
-    setContacts((allProfiles ?? []) as Profile[])
+    setContacts([])
 
     const conversationIds = (membershipRows ?? []).map((row) => row.conversation_id as string)
     if (!conversationIds.length) {
@@ -537,7 +560,7 @@ export default function App() {
       setError('Ghost ID must be 3–24 characters: lowercase letters, numbers, or underscores.')
       return
     }
-    if (contacts.some((item) => item.ghost_id.toLowerCase() === normalized)) {
+    if (!realMode && contacts.some((item) => item.ghost_id.toLowerCase() === normalized)) {
       setError('That Ghost ID is already taken. Try another one.')
       return
     }
@@ -585,6 +608,11 @@ export default function App() {
 
   async function openThread(peer: Profile) {
     setError('')
+    scheduleProfileSearch('', 'top')
+    scheduleProfileSearch('', 'new-chat')
+    setSearch('')
+    setThreadSearch('')
+    setNewChatSearch('')
     let thread = threads.find((item) => item.peer.id === peer.id)
     if (!thread && realMode && supabase) {
       setBusy(true)
@@ -861,9 +889,80 @@ export default function App() {
   }
 
   function startNewChat() {
-    setShowNewChat(true)
+    scheduleProfileSearch('', 'top')
+    scheduleProfileSearch('', 'new-chat')
     setSearch('')
+    setThreadSearch('')
+    setNewChatSearch('')
+    setShowNewChat(true)
     setTab('Chats')
+  }
+
+  async function findExactContact(query: string): Promise<Profile | null> {
+    const lookup = parseExactContactLookup(query)
+    if (!lookup) return null
+    if (realMode && supabase) {
+      const { data, error: lookupError } = await supabase.rpc('find_kotha_profile', {
+        search_term: lookup.value,
+        search_kind: lookup.kind,
+      })
+      if (lookupError) throw lookupError
+      const match = (data as Profile[] | null)?.[0]
+      return match && match.id !== profile?.id ? { ...match, phone: null } : null
+    }
+
+    const candidates = demoData.profiles.filter((contact) => contact.id !== profile?.id)
+    if (lookup.kind === 'username') {
+      return candidates.find((contact) => contact.ghost_id.toLowerCase() === lookup.value) ?? null
+    }
+    return candidates.find((contact) => contact.phone?.replace(/\D/g, '') === lookup.value) ?? null
+  }
+
+  function scheduleProfileSearch(query: string, target: 'top' | 'new-chat') {
+    const request = target === 'top' ? topSearchRequest : newChatSearchRequest
+    const timer = target === 'top' ? topSearchTimer : newChatSearchTimer
+    const setResult = target === 'top' ? setTopSearchResult : setNewChatSearchResult
+    const setBusyState = target === 'top' ? setTopSearchBusy : setNewChatSearchBusy
+    const setLookupError = target === 'top' ? setTopSearchError : setNewChatSearchError
+    const requestId = ++request.current
+    if (timer.current !== null) window.clearTimeout(timer.current)
+    timer.current = null
+    setResult(null)
+    setLookupError('')
+
+    if (!query.trim()) {
+      setBusyState(false)
+      return
+    }
+
+    setBusyState(true)
+    timer.current = window.setTimeout(() => {
+      void findExactContact(query)
+        .then((result) => {
+          if (requestId === request.current) setResult(result)
+        })
+        .catch((reason: unknown) => {
+          if (requestId !== request.current) return
+          console.error('Exact contact lookup failed:', reason)
+          setLookupError(reason instanceof Error ? reason.message : 'Could not search for that contact.')
+        })
+        .finally(() => {
+          if (requestId === request.current) {
+            setBusyState(false)
+            timer.current = null
+          }
+        })
+    }, 250)
+  }
+
+  function updateTopSearch(query: string) {
+    setSearch(query)
+    scheduleProfileSearch(query, 'top')
+  }
+
+  function updateNewChatSearch(query: string) {
+    setNewChatSearch(query)
+    scheduleProfileSearch(query, 'new-chat')
   }
 
   function handleActiveChatMenuAction(action: 'profile' | 'search' | 'media' | 'mute' | 'wallpaper') {
@@ -934,10 +1033,6 @@ export default function App() {
     }
     setNotice(messages[action])
   }
-
-  const visibleContacts = contacts.filter((contact) =>
-    contact.id !== profile?.id &&
-    (contact.full_name.toLowerCase().includes(search.toLowerCase()) || contact.ghost_id.toLowerCase().includes(search.toLowerCase())))
 
   if (screen === 'login') {
     return (
@@ -1081,7 +1176,22 @@ export default function App() {
                   <button className="profile-shortcut" aria-label="Open profile" onClick={() => setTab('Profile')}><Avatar profile={profile} size="small" /></button>
                 </div>
               </div>
-              <label className="search-field" htmlFor="search-people"><Search size={16} /><input id="search-people" placeholder="Search people or messages" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></label>
+              <div className="top-search-wrap">
+                <label className="search-field" htmlFor="search-people"><Search size={16} /><input id="search-people" placeholder="Exact @username or phone with country code" value={search} onChange={(event) => updateTopSearch(event.target.value)} /><kbd>⌘ K</kbd></label>
+                {search.trim() && (
+                  <div className="profile-search-results">
+                    {topSearchBusy ? <p className="contact-empty">Searching for an exact match…</p>
+                      : topSearchError ? <p className="contact-empty search-error">{topSearchError}</p>
+                        : topSearchResult ? (
+                          <button className="contact-row" onClick={() => void openThread(topSearchResult)}>
+                            <Avatar profile={topSearchResult} size="small" />
+                            <span><strong>{topSearchResult.full_name}</strong><small>@{topSearchResult.ghost_id} · {topSearchResult.mood}</small></span>
+                            <ArrowUpRight size={16} />
+                          </button>
+                        ) : <p className="contact-empty">No exact match. Use an exact @username or full phone number with country code.</p>}
+                  </div>
+                )}
+              </div>
             </>
           )}
         </header>
@@ -1187,8 +1297,8 @@ export default function App() {
               <section className="moods-section">
                 <div className="section-title-row"><div><span className="section-kicker">IN THE MOMENT</span><h2>Live moods <span className="live-dot" /></h2></div><button className="text-button" onClick={startNewChat}>See all <ArrowUpRight size={13} /></button></div>
                 <div className="mood-rail">
-                  {contacts.map((person) => (
-                    <button className="mood-person" key={person.id} onClick={() => void openThread(person)}>
+                  {threads.map(({ peer: person, id }) => (
+                    <button className="mood-person" key={id} onClick={() => void openThread(person)}>
                       <span className="mood-avatar-wrap"><Avatar profile={person} /><span className="mood-indicator">{moodLabel(person.mood)}</span></span>
                       <strong>{person.full_name.split(' ')[0]}</strong><small>{person.mood}</small>
                     </button>
@@ -1231,7 +1341,7 @@ export default function App() {
                   )}
                 </div>
               </div>
-              {tab === 'Chats' && <label className="search-field chat-search" htmlFor="chat-search"><Search size={15} /><input id="chat-search" placeholder="Search people or messages" value={search} onChange={(event) => setSearch(event.target.value)} /></label>}
+              {tab === 'Chats' && <label className="search-field chat-search" htmlFor="chat-search"><Search size={15} /><input id="chat-search" placeholder="Search your chats" value={threadSearch} onChange={(event) => setThreadSearch(event.target.value)} /></label>}
               {filteredThreads.length ? (
                 <div className="thread-list">
                   {filteredThreads.map((thread, index) => {
@@ -1246,7 +1356,7 @@ export default function App() {
                   })}
                 </div>
               ) : (
-                <div className="empty-state"><span className="empty-state-icon"><Users size={20} /></span><strong>{search ? 'No matches just yet' : 'No conversations yet'}</strong><p>{search ? 'Try another name or Ghost ID.' : 'Start a private conversation with someone you know.'}</p><button className="button-secondary" onClick={startNewChat}>Find your people <ArrowUpRight size={14} /></button></div>
+                <div className="empty-state"><span className="empty-state-icon"><Users size={20} /></span><strong>{threadSearch ? 'No matches just yet' : 'No conversations yet'}</strong><p>{threadSearch ? 'Try another name or username in your chats.' : 'Start a private conversation with someone you know.'}</p><button className="button-secondary" onClick={startNewChat}>Find your people <ArrowUpRight size={14} /></button></div>
               )}
             </section>
           </div>
@@ -1258,7 +1368,7 @@ export default function App() {
             { name: 'Chats' as const, Icon: Users },
             { name: 'Profile' as const, Icon: UserRound },
           ]).map(({ name, Icon }) => (
-            <button key={name} className={`nav-item ${tab === name ? 'active' : ''}`} onClick={() => { setTab(name); setSearch('') }} aria-current={tab === name ? 'page' : undefined}>
+            <button key={name} className={`nav-item ${tab === name ? 'active' : ''}`} onClick={() => { setTab(name); setSearch(''); setThreadSearch(''); scheduleProfileSearch('', 'top') }} aria-current={tab === name ? 'page' : undefined}>
               <span className="nav-icon-wrap"><Icon size={19} strokeWidth={tab === name ? 2.2 : 1.8} />{name === 'Chats' && threads.some((item) => item.messages.length > 0) && <i />}</span><span>{name}</span>
             </button>
           ))}
@@ -1268,10 +1378,15 @@ export default function App() {
           <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowNewChat(false) }}>
             <section className="new-chat-modal" role="dialog" aria-modal="true" aria-labelledby="new-chat-title">
               <div className="modal-title-row"><div><span className="section-kicker">YOUR PEOPLE</span><h2 id="new-chat-title">Start a conversation</h2></div><button className="header-icon" onClick={() => setShowNewChat(false)} aria-label="Close"><X size={19} /></button></div>
-              <label className="search-field modal-search"><Search size={16} /><input autoFocus placeholder="Search by name or Ghost ID" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+              <label className="search-field modal-search" htmlFor="new-chat-search"><Search size={16} /><input id="new-chat-search" autoFocus placeholder="Exact @username or full phone number" value={newChatSearch} onChange={(event) => updateNewChatSearch(event.target.value)} /></label>
               <div className="contact-list">
-                {visibleContacts.map((contact) => <button key={contact.id} className="contact-row" onClick={() => void openThread(contact)}><Avatar profile={contact} size="small" /><span><strong>{contact.full_name}</strong><small>@{contact.ghost_id} · {contact.mood}</small></span><ArrowUpRight size={16} /></button>)}
-                {!visibleContacts.length && <p className="contact-empty">No people found. Try another name.</p>}
+                {!newChatSearch.trim() && <p className="contact-empty">Search by exact @username or full phone number with country code.</p>}
+                {newChatSearch.trim() && newChatSearchBusy && <p className="contact-empty">Searching for an exact match…</p>}
+                {newChatSearch.trim() && !newChatSearchBusy && newChatSearchError && <p className="contact-empty search-error">{newChatSearchError}</p>}
+                {newChatSearch.trim() && !newChatSearchBusy && !newChatSearchError && newChatSearchResult && (
+                  <button className="contact-row" onClick={() => void openThread(newChatSearchResult)}><Avatar profile={newChatSearchResult} size="small" /><span><strong>{newChatSearchResult.full_name}</strong><small>@{newChatSearchResult.ghost_id} · {newChatSearchResult.mood}</small></span><ArrowUpRight size={16} /></button>
+                )}
+                {newChatSearch.trim() && !newChatSearchBusy && !newChatSearchError && !newChatSearchResult && <p className="contact-empty">No exact match found. Check the username or phone number.</p>}
               </div>
               <p className="modal-privacy"><LockKeyhole size={13} /> Only people with a Kotha profile appear here.</p>
             </section>

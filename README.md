@@ -25,11 +25,13 @@ A mobile-first private messaging PWA built with React, TypeScript, Tailwind CSS,
    VITE_SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_OR_ANON_KEY
    ```
 
-4. Apply [`supabase/migrations/20261221000000_kotha.sql`](./supabase/migrations/20261221000000_kotha.sql), [`supabase/migrations/20261221010000_voice_calls.sql`](./supabase/migrations/20261221010000_voice_calls.sql), [`supabase/migrations/20261221020000_voice_messages.sql`](./supabase/migrations/20261221020000_voice_messages.sql), [`supabase/migrations/20261222000000_video_messages.sql`](./supabase/migrations/20261222000000_video_messages.sql), and [`supabase/migrations/20261222010000_increase_chat_media_limit.sql`](./supabase/migrations/20261222010000_increase_chat_media_limit.sql) in order in the Supabase SQL Editor (or apply them with the Supabase CLI).
+4. Apply [`supabase/migrations/20261221000000_kotha.sql`](./supabase/migrations/20261221000000_kotha.sql), [`supabase/migrations/20261221010000_voice_calls.sql`](./supabase/migrations/20261221010000_voice_calls.sql), [`supabase/migrations/20261221020000_voice_messages.sql`](./supabase/migrations/20261221020000_voice_messages.sql), [`supabase/migrations/20261222000000_video_messages.sql`](./supabase/migrations/20261222000000_video_messages.sql), [`supabase/migrations/20261222010000_increase_chat_media_limit.sql`](./supabase/migrations/20261222010000_increase_chat_media_limit.sql), and [`supabase/migrations/20261222020000_exact_contact_lookup.sql`](./supabase/migrations/20261222020000_exact_contact_lookup.sql) in order in the Supabase SQL Editor (or apply them with the Supabase CLI).
 5. In **Authentication → Providers**, enable **Phone** and configure an SMS provider. Add the local and deployed app URLs under **Authentication → URL Configuration**. Supabase test phone numbers can be used during development if configured in Auth settings.
 6. Restart `npm run dev`. Turn off **Demo mode** on the login screen to test real SMS authentication.
 
-The migrations create the schema, RLS policies, storage buckets, direct-message and read-receipt RPCs, and Realtime publication entries. Profile queries intentionally omit `profiles.phone`; users' numbers are only retrieved from their own Auth session. Shared photos and videos use a private bucket and temporary signed URLs. The app expects all migrations to have been applied before real sign-in.
+The migrations create the schema, RLS policies, storage buckets, direct-message, read-receipt, and exact-contact lookup RPCs, and Realtime publication entries. Profile queries intentionally omit `profiles.phone`; the exact phone lookup returns only public profile fields. Shared photos and videos use a private bucket and temporary signed URLs. The app expects all migrations to have been applied before real sign-in.
+
+The Home tab shows moods only for people with an existing conversation, plus your own mood shortcut. Start chats by entering an exact `@username` or full phone number with country code in the top search or **New chat** search; profile lookup returns no phone number.
 
 ### Voice calls
 
