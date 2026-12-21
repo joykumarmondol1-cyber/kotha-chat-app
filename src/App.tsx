@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import {
   Archive, ArrowLeft, ArrowUpRight, BellOff, Camera, Check, CheckCheck, CheckSquare,
-  ChevronDown, ChevronLeft, ImagePlus, Lock, LockKeyhole, MessageCircle, Mic, MicOff,
-  MoreHorizontal, MoreVertical, Phone, PhoneCall, PhoneOff, Search, Send, Settings,
-  Shield, ShieldCheck, Sparkles, Star, ThumbsUp, UserRound, Users, X,
+  ChevronDown, ChevronLeft, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, Mic, MicOff,
+  MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Search, Send, Settings,
+  Shield, ShieldCheck, Sparkles, Star, ThumbsUp, User, UserRound, Users, X,
 } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { createDemoThread, moodLabel, newDemoMessage, readDemoData, saveDemoData } from './lib/demo'
@@ -17,12 +17,19 @@ import { Avatar, Brand, Toggle } from './components/ui'
 type Screen = 'login' | 'otp' | 'setup' | 'app'
 type Tab = 'Home' | 'Chats' | 'Profile'
 type Country = 'IN' | 'BD'
+type ChatWallpaper = 'default' | 'lavender' | 'mint' | 'sand'
 
 const countryConfig: Record<Country, { name: string; prefix: string; flag: string; digits: number[] }> = {
   IN: { name: 'India', prefix: '+91', flag: '🇮🇳', digits: [10] },
   BD: { name: 'Bangladesh', prefix: '+880', flag: '🇧🇩', digits: [10, 11] },
 }
 const QUICK_EMOJIS = ['❤️', '😂', '😮', '😢', '🙏', '🔥', '👏', '🎉', '😍', '👍', '🤔', '🥰']
+const CHAT_WALLPAPERS: { id: ChatWallpaper; name: string; color: string }[] = [
+  { id: 'default', name: 'Default', color: '#ffffff' },
+  { id: 'lavender', name: 'Lavender', color: '#f5f4ff' },
+  { id: 'mint', name: 'Mint', color: '#f1faf6' },
+  { id: 'sand', name: 'Sand', color: '#faf6ef' },
+]
 const MAX_VOICE_MESSAGE_BYTES = 5 * 1024 * 1024
 
 const seedDemo = readDemoData()
@@ -96,8 +103,15 @@ export default function App() {
   const [notice, setNotice] = useState('')
   const [showNewChat, setShowNewChat] = useState(false)
   const [showChatMenu, setShowChatMenu] = useState(false)
+  const [showActiveChatMenu, setShowActiveChatMenu] = useState(false)
+  const [showPeerProfile, setShowPeerProfile] = useState(false)
+  const [showMediaPanel, setShowMediaPanel] = useState(false)
+  const [showWallpaperPicker, setShowWallpaperPicker] = useState(false)
+  const [chatSearchOpen, setChatSearchOpen] = useState(false)
+  const [chatSearchQuery, setChatSearchQuery] = useState('')
+  const [mutedConversationIds, setMutedConversationIds] = useState<string[]>([])
+  const [chatWallpapers, setChatWallpapers] = useState<Record<string, ChatWallpaper>>({})
   const [showCallOptions, setShowCallOptions] = useState(false)
-  const [showConversationOptions, setShowConversationOptions] = useState(false)
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   const [startingPhoneCall, setStartingPhoneCall] = useState(false)
   const [sendingVoiceMessage, setSendingVoiceMessage] = useState(false)
@@ -106,6 +120,9 @@ export default function App() {
   const otpInput = useRef<HTMLInputElement>(null)
   const chatMenuRef = useRef<HTMLDivElement>(null)
   const chatMenuTriggerRef = useRef<HTMLButtonElement>(null)
+  const activeChatMenuRef = useRef<HTMLDivElement>(null)
+  const activeChatMenuTriggerRef = useRef<HTMLButtonElement>(null)
+  const chatSearchInputRef = useRef<HTMLInputElement>(null)
   const chatEnd = useRef<HTMLDivElement>(null)
   const emojiPressTimer = useRef<number | null>(null)
   const longPressTriggered = useRef(false)
@@ -113,6 +130,13 @@ export default function App() {
   const realMode = Boolean(supabase && !demoMode)
 
   const activeThread = threads.find((thread) => thread.id === activeThreadId) ?? null
+  const visibleMessages = activeThread?.messages.filter((item) => {
+    const query = chatSearchQuery.trim().toLowerCase()
+    return !query || item.content?.toLowerCase().includes(query)
+  }) ?? []
+  const sharedItems = activeThread?.messages.filter((item) =>
+    Boolean(item.image_url || item.audio_url || (item.content && /https?:\/\/\S+/i.test(item.content)))) ?? []
+
   useEffect(() => {
     if (!showChatMenu) return
 
@@ -133,6 +157,31 @@ export default function App() {
       document.removeEventListener('keydown', handleEscape)
     }
   }, [showChatMenu])
+
+  useEffect(() => {
+    if (!showActiveChatMenu) return
+
+    function handleOutsideClick(event: globalThis.PointerEvent) {
+      if (!activeChatMenuRef.current?.contains(event.target as Node)) setShowActiveChatMenu(false)
+    }
+
+    function handleEscape(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      setShowActiveChatMenu(false)
+      activeChatMenuTriggerRef.current?.focus()
+    }
+
+    document.addEventListener('pointerdown', handleOutsideClick)
+    document.addEventListener('keydown', handleEscape)
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsideClick)
+      document.removeEventListener('keydown', handleEscape)
+    }
+  }, [showActiveChatMenu])
+
+  useEffect(() => {
+    if (chatSearchOpen) chatSearchInputRef.current?.focus()
+  }, [chatSearchOpen])
 
   const filteredThreads = useMemo(() => threads.filter((thread) => {
     const query = search.toLowerCase().trim()
@@ -529,6 +578,12 @@ export default function App() {
     }
     setActiveThreadId(thread.id)
     setVanishMode(profile?.default_vanish ?? false)
+    setShowActiveChatMenu(false)
+    setShowPeerProfile(false)
+    setShowMediaPanel(false)
+    setShowWallpaperPicker(false)
+    setChatSearchOpen(false)
+    setChatSearchQuery('')
     setShowNewChat(false)
     setTab('Chats')
   }
@@ -743,6 +798,33 @@ export default function App() {
     setTab('Chats')
   }
 
+  function handleActiveChatMenuAction(action: 'profile' | 'search' | 'media' | 'mute' | 'wallpaper') {
+    setShowActiveChatMenu(false)
+    activeChatMenuTriggerRef.current?.focus()
+    if (!activeThread) return
+
+    if (action === 'profile') setShowPeerProfile(true)
+    if (action === 'search') {
+      setChatSearchQuery('')
+      setChatSearchOpen(true)
+    }
+    if (action === 'media') setShowMediaPanel(true)
+    if (action === 'wallpaper') setShowWallpaperPicker(true)
+    if (action === 'mute') {
+      const isMuted = mutedConversationIds.includes(activeThread.id)
+      setMutedConversationIds((current) => isMuted
+        ? current.filter((conversationId) => conversationId !== activeThread.id)
+        : [...current, activeThread.id])
+      setNotice(isMuted ? 'Notifications unmuted for this chat.' : 'Notifications muted for this chat.')
+    }
+  }
+
+  function changeChatWallpaper(wallpaper: ChatWallpaper) {
+    if (!activeThread) return
+    setChatWallpapers((current) => ({ ...current, [activeThread.id]: wallpaper }))
+    setShowWallpaperPicker(false)
+  }
+
   async function markAllChatsRead() {
     setShowChatMenu(false)
     chatMenuTriggerRef.current?.focus()
@@ -887,11 +969,39 @@ export default function App() {
         <header className="app-header">
           {activeThread ? (
             <div className="conversation-header">
-              <button className="header-icon back-chat" onClick={() => setActiveThreadId(null)} aria-label="Back to chats"><ChevronLeft size={23} /></button>
+              <button className="header-icon back-chat" onClick={() => {
+                setActiveThreadId(null)
+                setShowActiveChatMenu(false)
+                setShowPeerProfile(false)
+                setShowMediaPanel(false)
+                setShowWallpaperPicker(false)
+                setChatSearchOpen(false)
+                setChatSearchQuery('')
+              }} aria-label="Back to chats"><ChevronLeft size={23} /></button>
               <Avatar profile={activeThread.peer} size="small" />
               <div className="contact-heading"><strong>{visibleName(activeThread.peer)}</strong><span><i className="online-indicator" />{activeThread.peer.mood}</span></div>
               <button className="header-icon" aria-label="Voice call options" onClick={() => setShowCallOptions(true)}><Phone size={18} /></button>
-              <button className="header-icon" aria-label="More conversation options" onClick={() => setShowConversationOptions(true)}><MoreHorizontal size={20} /></button>
+              <div className="active-chat-menu-wrap" ref={activeChatMenuRef}>
+                <button
+                  ref={activeChatMenuTriggerRef}
+                  type="button"
+                  className="header-icon"
+                  aria-label="More conversation options"
+                  aria-haspopup="menu"
+                  aria-expanded={showActiveChatMenu}
+                  aria-controls="active-chat-menu"
+                  onClick={() => setShowActiveChatMenu((open) => !open)}
+                >
+                  <MoreHorizontal size={20} />
+                </button>
+                <div id="active-chat-menu" className={`chat-menu active-chat-menu ${showActiveChatMenu ? 'is-open' : ''}`} role="menu" aria-hidden={!showActiveChatMenu}>
+                  <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showActiveChatMenu ? 0 : -1} onClick={() => handleActiveChatMenuAction('profile')}><User size={16} /><span>View profile</span></button>
+                  <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showActiveChatMenu ? 0 : -1} onClick={() => handleActiveChatMenuAction('search')}><Search size={16} /><span>Search in chat</span></button>
+                  <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showActiveChatMenu ? 0 : -1} onClick={() => handleActiveChatMenuAction('media')}><Image size={16} /><span>Media, links &amp; docs</span></button>
+                  <button type="button" className="chat-menu-item" role="menuitemcheckbox" aria-checked={mutedConversationIds.includes(activeThread.id)} tabIndex={showActiveChatMenu ? 0 : -1} onClick={() => handleActiveChatMenuAction('mute')}><BellOff size={16} /><span>Mute notifications</span>{mutedConversationIds.includes(activeThread.id) && <Check size={14} />}</button>
+                  <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showActiveChatMenu ? 0 : -1} onClick={() => handleActiveChatMenuAction('wallpaper')}><Palette size={16} /><span>Change wallpaper / theme</span></button>
+                </div>
+              </div>
             </div>
           ) : (
             <>
@@ -911,16 +1021,26 @@ export default function App() {
         {notice && <div className="app-notice"><span>{notice}</span><button aria-label="Dismiss notice" onClick={() => setNotice('')}><X size={15} /></button></div>}
 
         {activeThread ? (
-          <section className="chat-view">
+          <section className="chat-view" data-wallpaper={chatWallpapers[activeThread.id] ?? 'default'}>
             <div className="chat-context">
               <span><LockKeyhole size={13} /> Only conversation members can access this chat</span>
               <label className="vanish-control"><span>Vanish mode</span><Toggle checked={vanishMode} onChange={() => setVanishMode(!vanishMode)} label="Vanish mode" /></label>
             </div>
+            {chatSearchOpen && (
+              <div className="search-field in-chat-search">
+                <Search size={15} />
+                <input ref={chatSearchInputRef} value={chatSearchQuery} onChange={(event) => setChatSearchQuery(event.target.value)} placeholder="Search messages…" aria-label="Search messages in this chat" />
+                <button type="button" className="close-chat-search" aria-label="Close chat search" onClick={() => { setChatSearchOpen(false); setChatSearchQuery('') }}><X size={15} /></button>
+              </div>
+            )}
             <div className="messages-area">
               {activeThread.messages.length === 0 && (
                 <div className="empty-chat"><span className="empty-chat-icon"><MessageCircle size={23} /></span><strong>It’s a little quiet here.</strong><span>Say hello to {activeThread.peer.full_name.split(' ')[0]}.</span></div>
               )}
-              {activeThread.messages.map((item) => {
+              {activeThread.messages.length > 0 && chatSearchQuery.trim() && visibleMessages.length === 0 && (
+                <div className="empty-chat search-empty"><strong>No matching messages</strong><span>Try a different search.</span></div>
+              )}
+              {visibleMessages.map((item) => {
                 const own = item.sender_id === profile.id
                 return (
                   <div className={`message-line ${own ? 'outgoing' : 'incoming'}`} key={item.id}>
@@ -1097,14 +1217,46 @@ export default function App() {
             </section>
           </div>
         )}
-        {showConversationOptions && activeThread && (
-          <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowConversationOptions(false) }}>
-            <section className="new-chat-modal call-options-modal" role="dialog" aria-modal="true" aria-labelledby="conversation-options-title">
-              <div className="modal-title-row"><div><span className="section-kicker">CHAT SETTINGS</span><h2 id="conversation-options-title">Conversation options</h2></div><button className="header-icon" onClick={() => setShowConversationOptions(false)} aria-label="Close"><X size={19} /></button></div>
-              <div className="call-option">
-                <Sparkles size={18} />
-                <span><strong>Vanish mode</strong><small>Messages expire after 24 hours</small></span>
-                <Toggle checked={vanishMode} onChange={() => setVanishMode(!vanishMode)} label="Vanish mode" />
+        {showPeerProfile && activeThread && (
+          <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowPeerProfile(false) }}>
+            <section className="new-chat-modal call-options-modal" role="dialog" aria-modal="true" aria-labelledby="peer-profile-title">
+              <div className="modal-title-row"><div><span className="section-kicker">CONTACT PROFILE</span><h2 id="peer-profile-title">{visibleName(activeThread.peer)}</h2></div><button className="header-icon" onClick={() => setShowPeerProfile(false)} aria-label="Close"><X size={19} /></button></div>
+              <div className="peer-profile-card">
+                <Avatar profile={activeThread.peer} size="large" />
+                <div><strong>{activeThread.peer.full_name}</strong><span>@{activeThread.peer.ghost_id}</span><small>{activeThread.peer.mood}</small></div>
+              </div>
+            </section>
+          </div>
+        )}
+        {showMediaPanel && activeThread && (
+          <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowMediaPanel(false) }}>
+            <section className="new-chat-modal call-options-modal media-panel" role="dialog" aria-modal="true" aria-labelledby="shared-items-title">
+              <div className="modal-title-row"><div><span className="section-kicker">SHARED IN THIS CHAT</span><h2 id="shared-items-title">Media, links &amp; docs</h2></div><button className="header-icon" onClick={() => setShowMediaPanel(false)} aria-label="Close"><X size={19} /></button></div>
+              <div className="shared-items-list">
+                {sharedItems.length ? sharedItems.slice().reverse().map((item) => (
+                  <div className="shared-item" key={item.id}>
+                    {item.image_url && <a href={item.image_url} target="_blank" rel="noreferrer"><img src={item.image_url} alt="Shared in chat" /></a>}
+                    {item.audio_url && <audio controls preload="metadata" src={item.audio_url} aria-label="Shared voice message" />}
+                    {item.content?.match(/https?:\/\/[^\s]+/g)?.map((url, index) => <a className="shared-link" href={url} target="_blank" rel="noreferrer" key={`${item.id}-${index}`}>{url}</a>)}
+                    <small>{dateLabel(item.created_at)}</small>
+                  </div>
+                )) : <p className="shared-items-empty">No media, links, or documents shared yet.</p>}
+              </div>
+            </section>
+          </div>
+        )}
+        {showWallpaperPicker && activeThread && (
+          <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowWallpaperPicker(false) }}>
+            <section className="new-chat-modal call-options-modal" role="dialog" aria-modal="true" aria-labelledby="wallpaper-title">
+              <div className="modal-title-row"><div><span className="section-kicker">PERSONALIZE THIS CHAT</span><h2 id="wallpaper-title">Wallpaper &amp; theme</h2></div><button className="header-icon" onClick={() => setShowWallpaperPicker(false)} aria-label="Close"><X size={19} /></button></div>
+              <div className="wallpaper-choices">
+                {CHAT_WALLPAPERS.map((wallpaper) => (
+                  <button type="button" className={`wallpaper-choice ${(chatWallpapers[activeThread.id] ?? 'default') === wallpaper.id ? 'selected' : ''}`} aria-pressed={(chatWallpapers[activeThread.id] ?? 'default') === wallpaper.id} onClick={() => changeChatWallpaper(wallpaper.id)} key={wallpaper.id}>
+                    <span className="wallpaper-swatch" style={{ backgroundColor: wallpaper.color }} />
+                    <span>{wallpaper.name}</span>
+                    {(chatWallpapers[activeThread.id] ?? 'default') === wallpaper.id && <Check size={15} />}
+                  </button>
+                ))}
               </div>
             </section>
           </div>
