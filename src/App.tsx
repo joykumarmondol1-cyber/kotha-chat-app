@@ -95,6 +95,7 @@ export default function App() {
   const [notice, setNotice] = useState('')
   const [showNewChat, setShowNewChat] = useState(false)
   const [showCallOptions, setShowCallOptions] = useState(false)
+  const [showConversationOptions, setShowConversationOptions] = useState(false)
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   const [startingPhoneCall, setStartingPhoneCall] = useState(false)
   const [sendingVoiceMessage, setSendingVoiceMessage] = useState(false)
@@ -823,7 +824,7 @@ export default function App() {
               <Avatar profile={activeThread.peer} size="small" />
               <div className="contact-heading"><strong>{visibleName(activeThread.peer)}</strong><span><i className="online-indicator" />{activeThread.peer.mood}</span></div>
               <button className="header-icon" aria-label="Voice call options" onClick={() => setShowCallOptions(true)}><Phone size={18} /></button>
-              <button className="header-icon" aria-label="More conversation options" onClick={() => setVanishMode(!vanishMode)}><MoreHorizontal size={20} /></button>
+              <button className="header-icon" aria-label="More conversation options" onClick={() => setShowConversationOptions(true)}><MoreHorizontal size={20} /></button>
             </div>
           ) : (
             <>
@@ -994,6 +995,18 @@ export default function App() {
               <button className="call-option" onClick={() => { setShowCallOptions(false); void startCall(activeThread) }}><PhoneCall size={18} /><span><strong>Internet voice call</strong><small>Call in Kotha using your microphone</small></span><ArrowUpRight size={16} /></button>
               {!activeThread.peer.hide_phone && <button className="call-option" onClick={() => void callPhoneNumber()} disabled={startingPhoneCall}><Phone size={18} /><span><strong>Phone network call</strong><small>{startingPhoneCall ? 'Opening phone number…' : 'Open your device phone dialer'}</small></span><ArrowUpRight size={16} /></button>}
               <p className="call-privacy"><LockKeyhole size={13} /> Public call signaling is visible to anyone who knows this conversation ID. Direct audio may reveal network addresses to the other caller and STUN service.</p>
+            </section>
+          </div>
+        )}
+        {showConversationOptions && activeThread && (
+          <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowConversationOptions(false) }}>
+            <section className="new-chat-modal call-options-modal" role="dialog" aria-modal="true" aria-labelledby="conversation-options-title">
+              <div className="modal-title-row"><div><span className="section-kicker">CHAT SETTINGS</span><h2 id="conversation-options-title">Conversation options</h2></div><button className="header-icon" onClick={() => setShowConversationOptions(false)} aria-label="Close"><X size={19} /></button></div>
+              <div className="call-option">
+                <Sparkles size={18} />
+                <span><strong>Vanish mode</strong><small>Messages expire after 24 hours</small></span>
+                <Toggle checked={vanishMode} onChange={() => setVanishMode(!vanishMode)} label="Vanish mode" />
+              </div>
             </section>
           </div>
         )}
