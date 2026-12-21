@@ -235,6 +235,14 @@ export default function App() {
     return !query || thread.peer.full_name.toLowerCase().includes(query) || thread.peer.ghost_id.toLowerCase().includes(query) ||
       thread.messages.at(-1)?.content?.toLowerCase().includes(query)
   }), [threads, threadSearch])
+  const moodThreads = useMemo(() => {
+    const seenPeers = new Set<string>()
+    return threads.filter(({ peer }) => {
+      if (!peer.id || peer.id === profile?.id || seenPeers.has(peer.id)) return false
+      seenPeers.add(peer.id)
+      return true
+    })
+  }, [threads, profile?.id])
 
   const setErrorMessage = (reason: unknown, fallback: string) => {
     setError(reason instanceof Error ? reason.message : fallback)
@@ -1295,9 +1303,9 @@ export default function App() {
           <div className="home-view">
             {tab === 'Home' && (
               <section className="moods-section">
-                <div className="section-title-row"><div><span className="section-kicker">IN THE MOMENT</span><h2>Live moods <span className="live-dot" /></h2></div><button className="text-button" onClick={startNewChat}>See all <ArrowUpRight size={13} /></button></div>
+                <div className="section-title-row"><div><span className="section-kicker">IN THE MOMENT</span><h2>Live moods <span className="live-dot" /></h2></div><button className="text-button" onClick={() => { setThreadSearch(''); setTab('Chats') }}>See all <ArrowUpRight size={13} /></button></div>
                 <div className="mood-rail">
-                  {threads.map(({ peer: person, id }) => (
+                  {moodThreads.map(({ peer: person, id }) => (
                     <button className="mood-person" key={id} onClick={() => void openThread(person)}>
                       <span className="mood-avatar-wrap"><Avatar profile={person} /><span className="mood-indicator">{moodLabel(person.mood)}</span></span>
                       <strong>{person.full_name.split(' ')[0]}</strong><small>{person.mood}</small>
