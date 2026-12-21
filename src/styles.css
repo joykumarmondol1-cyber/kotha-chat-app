@@ -154,6 +154,17 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .chats-title { margin-bottom: 11px; }
 .chats-title h2 { font-size: 18px; }
 .new-chat-button { display: inline-flex; height: 32px; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid #e9e9fc; border-radius: 10px; color: var(--purple); background: #f8f8ff; font-size: 9px; font-weight: 700; cursor: pointer; }
+.chat-list-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; }
+.chat-menu-wrap { position: relative; flex: 0 0 auto; }
+.chat-menu-trigger { display: grid; width: 34px; height: 34px; place-items: center; padding: 0; border: 1px solid #efeff4; border-radius: 11px; color: #58596c; background: #fff; cursor: pointer; transition: background .18s, color .18s, border-color .18s; }
+.chat-menu-trigger:hover, .chat-menu-trigger[aria-expanded="true"] { border-color: #e9e9fc; color: var(--purple); background: #f8f8ff; }
+.chat-menu { position: absolute; z-index: 6; top: calc(100% + 8px); right: 0; width: 224px; max-width: calc(100vw - 36px); padding: 6px; border: 1px solid #eeeef4; border-radius: 14px; background: #fff; box-shadow: 0 12px 32px #29294f1c, 0 2px 8px #29294f0a; opacity: 0; pointer-events: none; transform: translateY(-5px) scale(.98); transform-origin: top right; visibility: hidden; transition: opacity .16s ease, transform .16s ease, visibility 0s linear .16s; }
+.chat-menu.is-open { opacity: 1; pointer-events: auto; transform: translateY(0) scale(1); visibility: visible; transition: opacity .16s ease, transform .16s ease, visibility 0s; }
+.chat-menu-item { display: flex; width: 100%; min-height: 34px; align-items: center; gap: 10px; padding: 7px 9px; border: 0; border-radius: 9px; color: #55566a; background: transparent; font-size: 10px; font-weight: 550; text-align: left; cursor: pointer; transition: color .15s, background .15s; }
+.chat-menu-item svg { flex: 0 0 16px; color: #88899b; }
+.chat-menu-item:hover, .chat-menu-item:focus-visible { color: var(--purple); background: #f6f6ff; }
+.chat-menu-item:hover svg, .chat-menu-item:focus-visible svg { color: var(--purple); }
+.chat-menu-divider { height: 1px; margin: 5px 6px; background: #efeff4; }
 .thread-list { display: flex; flex-direction: column; }
 .thread-row { display: flex; width: 100%; min-height: 76px; align-items: center; gap: 11px; padding: 9px 0; border: 0; border-bottom: 1px solid #f2f2f6; background: transparent; text-align: left; cursor: pointer; }
 .thread-row:last-child { border-bottom-color: transparent; }

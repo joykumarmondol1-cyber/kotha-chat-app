@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import {
-  ArrowLeft, ArrowUpRight, BellOff, Camera, Check, ChevronDown, ChevronLeft,
-  ImagePlus, LockKeyhole, MessageCircle, Mic, MicOff, MoreHorizontal, Phone,
-  PhoneCall, PhoneOff, Search, Send, ShieldCheck, Sparkles, ThumbsUp, UserRound, Users, X,
+  Archive, ArrowLeft, ArrowUpRight, BellOff, Camera, Check, CheckCheck, CheckSquare,
+  ChevronDown, ChevronLeft, ImagePlus, Lock, LockKeyhole, MessageCircle, Mic, MicOff,
+  MoreHorizontal, MoreVertical, Phone, PhoneCall, PhoneOff, Search, Send, Settings,
+  Shield, ShieldCheck, Sparkles, Star, ThumbsUp, UserRound, Users, X,
 } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { createDemoThread, moodLabel, newDemoMessage, readDemoData, saveDemoData } from './lib/demo'
@@ -94,6 +95,7 @@ export default function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [showNewChat, setShowNewChat] = useState(false)
+  const [showChatMenu, setShowChatMenu] = useState(false)
   const [showCallOptions, setShowCallOptions] = useState(false)
   const [showConversationOptions, setShowConversationOptions] = useState(false)
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
@@ -102,6 +104,8 @@ export default function App() {
   const imageInput = useRef<HTMLInputElement>(null)
   const avatarInput = useRef<HTMLInputElement>(null)
   const otpInput = useRef<HTMLInputElement>(null)
+  const chatMenuRef = useRef<HTMLDivElement>(null)
+  const chatMenuTriggerRef = useRef<HTMLButtonElement>(null)
   const chatEnd = useRef<HTMLDivElement>(null)
   const emojiPressTimer = useRef<number | null>(null)
   const longPressTriggered = useRef(false)
@@ -109,6 +113,27 @@ export default function App() {
   const realMode = Boolean(supabase && !demoMode)
 
   const activeThread = threads.find((thread) => thread.id === activeThreadId) ?? null
+  useEffect(() => {
+    if (!showChatMenu) return
+
+    function handleOutsideClick(event: globalThis.MouseEvent) {
+      if (!chatMenuRef.current?.contains(event.target as Node)) setShowChatMenu(false)
+    }
+
+    function handleEscape(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      setShowChatMenu(false)
+      chatMenuTriggerRef.current?.focus()
+    }
+
+    document.addEventListener('mousedown', handleOutsideClick)
+    document.addEventListener('keydown', handleEscape)
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick)
+      document.removeEventListener('keydown', handleEscape)
+    }
+  }, [showChatMenu])
+
   const filteredThreads = useMemo(() => threads.filter((thread) => {
     const query = search.toLowerCase().trim()
     return !query || thread.peer.full_name.toLowerCase().includes(query) || thread.peer.ghost_id.toLowerCase().includes(query) ||
@@ -718,6 +743,48 @@ export default function App() {
     setTab('Chats')
   }
 
+  async function markAllChatsRead() {
+    setShowChatMenu(false)
+    chatMenuTriggerRef.current?.focus()
+    setError('')
+    const unreadThreads = threads.filter((thread) => thread.unreadCount)
+    if (!unreadThreads.length) {
+      setNotice('All chats are already read.')
+      return
+    }
+    if (realMode && supabase) {
+      try {
+        for (const thread of unreadThreads) {
+          const { error: readError } = await supabase.rpc('mark_conversation_read', { target_conversation_id: thread.id })
+          if (readError) throw readError
+        }
+      } catch (reason) {
+        setErrorMessage(reason, 'Could not mark all chats as read.')
+        return
+      }
+    }
+    setThreads((current) => current.map((thread) => ({ ...thread, unreadCount: 0 })))
+    setNotice('All chats marked as read.')
+  }
+
+  function handleChatMenuAction(action: 'new-group' | 'select-chats' | 'archived' | 'locked' | 'starred' | 'privacy' | 'settings') {
+    setShowChatMenu(false)
+    chatMenuTriggerRef.current?.focus()
+    if (action === 'privacy' || action === 'settings') {
+      setTab('Profile')
+      setNotice(action === 'privacy' ? 'Privacy and security options are in your Profile.' : 'Settings are in your Profile.')
+      return
+    }
+    const messages = {
+      'new-group': 'Group chats are not available yet.',
+      'select-chats': 'Selecting multiple chats is not available yet.',
+      archived: 'Archived chats are not available yet.',
+      locked: 'Locked chats are not available yet.',
+      starred: 'Starred messages are not available yet.',
+    }
+    setNotice(messages[action])
+  }
+
   const visibleContacts = contacts.filter((contact) =>
     contact.id !== profile?.id &&
     (contact.full_name.toLowerCase().includes(search.toLowerCase()) || contact.ghost_id.toLowerCase().includes(search.toLowerCase())))
@@ -941,7 +1008,39 @@ export default function App() {
               </section>
             )}
             <section className="chats-section">
-              <div className="section-title-row chats-title"><div><span className="section-kicker">{tab === 'Chats' ? 'YOUR PEOPLE' : 'PICK UP WHERE YOU LEFT OFF'}</span><h2>{tab === 'Chats' ? 'All chats' : 'Your chats'}</h2></div><button className="new-chat-button" onClick={startNewChat} aria-label="Start a new chat"><MessageCircle size={17} /><span>New chat</span></button></div>
+              <div className="section-title-row chats-title">
+                <div><span className="section-kicker">{tab === 'Chats' ? 'YOUR PEOPLE' : 'PICK UP WHERE YOU LEFT OFF'}</span><h2>{tab === 'Chats' ? 'All chats' : 'Your chats'}</h2></div>
+                <div className="chat-list-actions">
+                  <button className="new-chat-button" onClick={startNewChat} aria-label="Start a new chat"><MessageCircle size={17} /><span>New chat</span></button>
+                  {tab === 'Chats' && (
+                    <div className="chat-menu-wrap" ref={chatMenuRef}>
+                      <button
+                        ref={chatMenuTriggerRef}
+                        type="button"
+                        className="chat-menu-trigger"
+                        aria-label="Chat list options"
+                        aria-haspopup="menu"
+                        aria-expanded={showChatMenu}
+                        aria-controls="chat-list-menu"
+                        onClick={() => setShowChatMenu((open) => !open)}
+                      >
+                        <MoreVertical size={18} />
+                      </button>
+                      <div id="chat-list-menu" className={`chat-menu ${showChatMenu ? 'is-open' : ''}`} role="menu" aria-hidden={!showChatMenu}>
+                        <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showChatMenu ? 0 : -1} onClick={() => handleChatMenuAction('new-group')}><Users size={16} /><span>New group</span></button>
+                        <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showChatMenu ? 0 : -1} onClick={() => handleChatMenuAction('select-chats')}><CheckSquare size={16} /><span>Select chats</span></button>
+                        <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showChatMenu ? 0 : -1} onClick={() => void markAllChatsRead()}><CheckCheck size={16} /><span>Read all</span></button>
+                        <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showChatMenu ? 0 : -1} onClick={() => handleChatMenuAction('archived')}><Archive size={16} /><span>Archived chats</span></button>
+                        <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showChatMenu ? 0 : -1} onClick={() => handleChatMenuAction('locked')}><Lock size={16} /><span>Locked chats</span></button>
+                        <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showChatMenu ? 0 : -1} onClick={() => handleChatMenuAction('starred')}><Star size={16} /><span>Starred messages</span></button>
+                        <div className="chat-menu-divider" />
+                        <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showChatMenu ? 0 : -1} onClick={() => handleChatMenuAction('privacy')}><Shield size={16} /><span>Privacy &amp; Security</span></button>
+                        <button type="button" className="chat-menu-item" role="menuitem" tabIndex={showChatMenu ? 0 : -1} onClick={() => handleChatMenuAction('settings')}><Settings size={16} /><span>Settings</span></button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
               {tab === 'Chats' && <label className="search-field chat-search" htmlFor="chat-search"><Search size={15} /><input id="chat-search" placeholder="Search people or messages" value={search} onChange={(event) => setSearch(event.target.value)} /></label>}
               {filteredThreads.length ? (
                 <div className="thread-list">
