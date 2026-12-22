@@ -140,6 +140,65 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .app-notice { border-color: #dcebe3; color: #54856e; background: #f7fcf8; }
 .app-alert button, .app-notice button { display: grid; flex: 0 0 20px; place-items: center; border: 0; color: currentColor; background: transparent; cursor: pointer; }
 .home-view { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #e6e6ef transparent; }
+.crush-section { padding: 17px 18px 22px; background: #fafaff; }
+.crush-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.crush-section-heading h2 { margin: 4px 0 0; color: #34354c; font-family: Manrope, sans-serif; font-size: 17px; font-weight: 750; letter-spacing: -.05em; }
+.secret-crush-button { display: inline-flex; min-height: 32px; align-items: center; justify-content: center; gap: 5px; padding: 0 9px; border: 1px solid #e8e5fb; border-radius: 10px; color: #6b5ec9; background: #f5f2ff; font-size: 8px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.secret-crush-button:disabled { opacity: .55; cursor: not-allowed; }
+.confession-composer { padding: 11px; border: 1px solid #efeff5; border-radius: 14px; background: #fff; box-shadow: 0 3px 12px #29294f07; }
+.confession-type-tabs { display: flex; width: max-content; gap: 4px; padding: 3px; border-radius: 9px; background: #f4f4fa; }
+.confession-type-tabs button { min-height: 27px; padding: 0 10px; border: 0; border-radius: 7px; color: #8d8e9d; background: transparent; font-size: 8px; font-weight: 650; cursor: pointer; }
+.confession-type-tabs button.selected { color: #5b5fef; background: #fff; box-shadow: 0 1px 4px #27283d12; }
+.confession-composer textarea { display: block; width: 100%; min-height: 62px; resize: vertical; margin-top: 8px; padding: 9px 10px; border: 1px solid #efeff5; border-radius: 10px; outline: 0; color: #45465b; background: #fcfcfe; font-size: 10px; line-height: 1.5; }
+.confession-composer textarea:focus { border-color: #b8b9ff; background: #fff; }
+.confession-composer textarea::placeholder { color: #a7a8b5; }
+.confession-composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 9px; }
+.anonymous-toggle { display: inline-flex; align-items: center; gap: 6px; color: #77788c; font-size: 8px; font-weight: 600; cursor: pointer; }
+.anonymous-toggle input { width: 14px; height: 14px; margin: 0; accent-color: var(--purple); }
+.confession-post-button { display: inline-flex; min-width: 67px; min-height: 30px; align-items: center; justify-content: center; gap: 5px; padding: 0 9px; border: 0; border-radius: 9px; color: #fff; background: var(--purple); font-size: 8px; font-weight: 700; cursor: pointer; }
+.confession-post-button:disabled { color: #9697a7; background: #e9e9f1; cursor: not-allowed; }
+.confession-list { display: flex; flex-direction: column; gap: 9px; margin-top: 10px; }
+.confession-card { padding: 11px 12px 0; border: 1px solid #efeff5; border-radius: 13px; background: #fff; box-shadow: 0 2px 8px #29294f06; }
+.confession-card-header { display: flex; min-height: 23px; align-items: center; gap: 6px; }
+.confession-author-icon { display: grid; width: 25px; height: 25px; flex: 0 0 25px; place-items: center; border-radius: 50%; color: #6769cb; background: #f0efff; }
+.confession-author-icon.anonymous { color: #8876c3; background: #f5f1ff; }
+.confession-card-header > strong { overflow: hidden; max-width: 105px; color: #55566a; font-size: 8px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.confession-category { flex: 0 0 auto; padding: 3px 6px; border-radius: 6px; color: #6a6bc5; background: #f1f1ff; font-size: 7px; font-weight: 700; }
+.confession-category.crush { color: #ad6280; background: #fff1f6; }
+.confession-card-header time { flex: 0 0 auto; margin-left: auto; color: #a1a2af; font-size: 7px; }
+.confession-content { margin: 9px 0 10px; color: #4b4c60; font-size: 9px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.confession-actions { display: flex; min-height: 37px; align-items: center; gap: 17px; border-top: 1px solid #f2f2f6; }
+.confession-action { display: inline-flex; min-height: 30px; align-items: center; gap: 5px; padding: 0 3px; border: 0; border-radius: 7px; color: #88899a; background: transparent; font-size: 8px; font-weight: 600; cursor: pointer; }
+.confession-action:hover { color: var(--purple); background: #f7f7ff; }
+.confession-action.is-starred { color: #d69a12; }
+.confession-action.is-starred svg { fill: #f6c445; }
+.confession-action:disabled { opacity: .55; cursor: not-allowed; }
+.confession-comments { padding: 7px 0 10px; border-top: 1px solid #f2f2f6; }
+.confession-comment { display: flex; align-items: flex-start; gap: 7px; padding: 5px 0; }
+.confession-comment > div { min-width: 0; flex: 1; }
+.confession-comment strong { color: #5a5b6d; font-size: 8px; }
+.confession-comment p { margin: 2px 0; color: #606174; font-size: 8px; line-height: 1.5; overflow-wrap: anywhere; }
+.confession-comment time { color: #a1a2af; font-size: 7px; }
+.confession-comment-form { display: flex; min-height: 32px; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 4px 3px 9px; border: 1px solid #efeff4; border-radius: 9px; background: #fbfbfd; }
+.confession-comment-form input { width: 100%; min-width: 0; flex: 1; border: 0; outline: 0; color: #45465b; background: transparent; font-size: 8px; }
+.confession-comment-form > button { display: grid; width: 25px; height: 25px; flex: 0 0 25px; place-items: center; border: 0; border-radius: 7px; color: #fff; background: var(--purple); cursor: pointer; }
+.confession-comment-form > button:disabled { color: #a6a7b5; background: #e9e9f0; }
+.confession-empty { display: flex; min-height: 115px; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 16px; color: #999aa8; font-size: 8px; text-align: center; }
+.confession-empty > svg { color: #8b7bd2; }
+.confession-empty strong { color: #56576b; font-size: 10px; }
+.secret-crush-modal { padding-top: 21px; }
+.secret-crush-description { margin: 11px 0 18px; color: #85869a; font-size: 9px; line-height: 1.6; }
+.secret-crush-input { display: flex; height: 40px; align-items: center; gap: 5px; padding: 0 11px; border: 1px solid #e8e9f0; border-radius: 10px; color: var(--purple); background: #fbfbff; }
+.secret-crush-input > span { font-size: 11px; font-weight: 700; }
+.secret-crush-input input { width: 100%; min-width: 0; height: 100%; border: 0; outline: 0; color: #45465b; background: transparent; font-size: 10px; }
+.secret-crush-submit { display: flex; width: 100%; min-height: 40px; align-items: center; justify-content: center; gap: 7px; margin-top: 12px; border: 0; border-radius: 10px; color: #fff; background: #7770d8; font-size: 9px; font-weight: 700; cursor: pointer; }
+.secret-crush-submit:disabled { opacity: .6; cursor: not-allowed; }
+.secret-crush-match, .secret-crush-private { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 14px; padding: 12px; border-radius: 11px; text-align: center; }
+.secret-crush-match { flex-direction: column; color: #a74d76; background: #fff1f7; }
+.secret-crush-match > span { font-size: 22px; }
+.secret-crush-match strong { font-family: Manrope, sans-serif; font-size: 15px; }
+.secret-crush-match small { color: #96677d; font-size: 8px; }
+.secret-crush-private { color: #77788c; background: #f6f5fb; font-size: 8px; line-height: 1.5; }
 .feed-view { min-height: 0; flex: 1; overflow-y: auto; padding: 14px 15px 20px; background: #f8f8fc; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #e6e6ef transparent; }
 .feed-composer, .feed-post { border: 1px solid #efeff5; border-radius: 16px; background: #fff; box-shadow: 0 3px 12px #29294f08; }
 .feed-composer { padding: 13px; }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import {
   Archive, ArrowLeft, ArrowUpRight, BellOff, Camera, Check, CheckCheck, CheckSquare,
-  ChevronDown, ChevronLeft, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, MessageSquare, Mic, MicOff, Newspaper, Pause, Play,
+  ChevronDown, ChevronLeft, Ghost, Home as HomeIcon, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, MessageSquare, Mic, MicOff, Newspaper, Pause, Play,
   MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Repeat2, Rocket, Search, Send, Settings,
   Shield, ShieldCheck, Sparkles, Star, ThumbsUp, Trash2, User, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
@@ -41,6 +41,28 @@ type FeedPost = FeedPostRow & {
 type FeedComment = {
   id: string
   post_id: string
+  user_id: string
+  content: string
+  created_at: string
+  author: Profile
+}
+
+type ConfessionCategory = 'crush' | 'confession'
+
+type ConfessionFeedItem = {
+  id: string
+  category: ConfessionCategory
+  content: string
+  is_anonymous: boolean
+  created_at: string
+  author_handle: string | null
+  star_count: number
+  is_starred: boolean
+}
+
+type ConfessionComment = {
+  id: string
+  confession_id: string
   user_id: string
   content: string
   created_at: string
@@ -299,6 +321,21 @@ export default function App() {
   const [feedCommentText, setFeedCommentText] = useState('')
   const [feedCommentBusy, setFeedCommentBusy] = useState(false)
   const [feedActionBusy, setFeedActionBusy] = useState<string | null>(null)
+  const [confessions, setConfessions] = useState<ConfessionFeedItem[]>([])
+  const [confessionsLoading, setConfessionsLoading] = useState(false)
+  const [confessionCategory, setConfessionCategory] = useState<ConfessionCategory>('confession')
+  const [confessionContent, setConfessionContent] = useState('')
+  const [confessionAnonymous, setConfessionAnonymous] = useState(true)
+  const [confessionPosting, setConfessionPosting] = useState(false)
+  const [confessionComments, setConfessionComments] = useState<Record<string, ConfessionComment[]>>({})
+  const [openConfessionComments, setOpenConfessionComments] = useState<string | null>(null)
+  const [confessionCommentText, setConfessionCommentText] = useState('')
+  const [confessionCommentBusy, setConfessionCommentBusy] = useState(false)
+  const [confessionStarBusy, setConfessionStarBusy] = useState<string | null>(null)
+  const [showSecretCrushModal, setShowSecretCrushModal] = useState(false)
+  const [secretCrushUsername, setSecretCrushUsername] = useState('')
+  const [secretCrushBusy, setSecretCrushBusy] = useState(false)
+  const [secretCrushMatch, setSecretCrushMatch] = useState<boolean | null>(null)
   const [peerTyping, setPeerTyping] = useState(false)
   const typingChannel = useRef<RealtimeChannel | null>(null)
   const typingStopTimer = useRef<number | null>(null)
@@ -639,9 +676,88 @@ export default function App() {
     setFeedComments((current) => ({ ...current, [postId]: mappedComments }))
   }, [])
 
+  const refreshConfessions = useCallback(async () => {
+    if (!supabase || !realMode || !profile) {
+      setConfessions([])
+      setConfessionsLoading(false)
+      return
+    }
+    setConfessionsLoading(true)
+    try {
+      const { data, error: confessionError } = await supabase
+        .from('confession_feed')
+        .select('id,category,content,is_anonymous,created_at,author_handle,star_count,is_starred')
+        .order('created_at', { ascending: false })
+      if (confessionError) throw confessionError
+      setConfessions((data ?? []) as ConfessionFeedItem[])
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not load Crush & Confession.')
+    } finally {
+      setConfessionsLoading(false)
+    }
+  }, [profile?.id, realMode])
+
+  const loadConfessionComments = useCallback(async (confessionId: string) => {
+    if (!supabase) return
+    const { data, error: commentsError } = await supabase
+      .from('confession_comments')
+      .select('id,confession_id,user_id,content,created_at')
+      .eq('confession_id', confessionId)
+      .order('created_at', { ascending: true })
+      .limit(100)
+    if (commentsError) {
+      setErrorMessage(commentsError, 'Could not load confession comments.')
+      return
+    }
+    const comments = data ?? []
+    if (!comments.length) {
+      setConfessionComments((current) => ({ ...current, [confessionId]: [] }))
+      return
+    }
+    const authorIds = [...new Set(comments.map((comment) => comment.user_id))]
+    const { data: profiles, error: profilesError } = await supabase
+      .from('profiles')
+      .select('id,ghost_id,full_name,avatar_url,mood,hide_phone,default_silent,default_vanish')
+      .in('id', authorIds)
+    if (profilesError) {
+      setErrorMessage(profilesError, 'Could not load confession comment authors.')
+      return
+    }
+    const profileMap = new Map((profiles ?? []).map((item) => [item.id, item as Profile]))
+    const mappedComments = comments.flatMap((comment): ConfessionComment[] => {
+      const author = profileMap.get(comment.user_id)
+      return author ? [{ ...comment, author }] : []
+    })
+    setConfessionComments((current) => ({ ...current, [confessionId]: mappedComments }))
+  }, [])
+
   useEffect(() => {
     void refreshFeed()
   }, [refreshFeed])
+
+  useEffect(() => {
+    void refreshConfessions()
+  }, [refreshConfessions])
+
+  useEffect(() => {
+    if (!realMode || !profile || !supabase) return
+    const client = supabase
+    const channel = client.channel('crush-confessions', { config: { private: true } })
+    const refresh = () => {
+      void refreshConfessions()
+      if (openConfessionComments) void loadConfessionComments(openConfessionComments)
+    }
+    channel
+      .on('broadcast', { event: 'confession_changed' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'confession_stars' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'confession_comments' }, refresh)
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setError('Crush & Confession live updates could not be established.')
+        }
+      })
+    return () => { void client.removeChannel(channel) }
+  }, [realMode, profile?.id, openConfessionComments, refreshConfessions, loadConfessionComments])
 
   useEffect(() => {
     if (!realMode || !profile || !supabase) return
@@ -874,6 +990,95 @@ export default function App() {
     setShowProfileSettings(false)
     setActiveThreadId(null)
     setTab('Profile')
+  }
+
+  async function submitConfession(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!supabase || !realMode || !profile || !confessionContent.trim() || confessionPosting) return
+    setConfessionPosting(true)
+    setError('')
+    try {
+      const { error: insertError } = await supabase.from('confessions').insert({
+        category: confessionCategory,
+        content: confessionContent.trim(),
+        is_anonymous: confessionAnonymous,
+      })
+      if (insertError) throw insertError
+      setConfessionContent('')
+      setNotice(confessionAnonymous ? 'Your anonymous post is live.' : 'Your post is live.')
+      await refreshConfessions()
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not post your confession.')
+    } finally {
+      setConfessionPosting(false)
+    }
+  }
+
+  async function toggleConfessionStar(confession: ConfessionFeedItem) {
+    if (!supabase || confessionStarBusy) return
+    setConfessionStarBusy(confession.id)
+    setError('')
+    try {
+      const { error: starError } = await supabase.rpc('toggle_confession_star', { target_confession_id: confession.id })
+      if (starError) throw starError
+      await refreshConfessions()
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not update your star.')
+    } finally {
+      setConfessionStarBusy(null)
+    }
+  }
+
+  async function toggleConfessionCommentList(confessionId: string) {
+    if (openConfessionComments === confessionId) {
+      setOpenConfessionComments(null)
+      setConfessionCommentText('')
+      return
+    }
+    setOpenConfessionComments(confessionId)
+    setConfessionCommentText('')
+    await loadConfessionComments(confessionId)
+  }
+
+  async function addConfessionComment(event: FormEvent<HTMLFormElement>, confessionId: string) {
+    event.preventDefault()
+    if (!supabase || !profile || !confessionCommentText.trim() || confessionCommentBusy) return
+    setConfessionCommentBusy(true)
+    setError('')
+    try {
+      const { error: insertError } = await supabase.from('confession_comments').insert({
+        confession_id: confessionId,
+        content: confessionCommentText.trim(),
+      })
+      if (insertError) throw insertError
+      setConfessionCommentText('')
+      await loadConfessionComments(confessionId)
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not add your comment.')
+    } finally {
+      setConfessionCommentBusy(false)
+    }
+  }
+
+  async function submitSecretCrush(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!supabase || !secretCrushUsername.trim() || secretCrushBusy) return
+    setSecretCrushBusy(true)
+    setSecretCrushMatch(null)
+    setError('')
+    try {
+      const { data, error: crushError } = await supabase.rpc('submit_secret_crush', {
+        target_username: secretCrushUsername.trim(),
+      })
+      if (crushError) throw crushError
+      const matched = data === true
+      setSecretCrushMatch(matched)
+      setNotice(matched ? "It's a Match! 💕" : 'Your secret crush is saved. We’ll only tell you if it’s mutual.')
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not submit your secret crush.')
+    } finally {
+      setSecretCrushBusy(false)
+    }
   }
 
   const reportCallError = useCallback((reason: unknown, fallback: string) => {
@@ -2227,9 +2432,80 @@ export default function App() {
                 </div>
               </section>
             )}
-            <section className="chats-section">
+            {tab === 'Home' && (
+              <section className="crush-section" aria-label="Crush and confession feed">
+                <div className="crush-section-heading">
+                  <div><span className="section-kicker">SAY IT SAFELY</span><h2>Crush &amp; Confession</h2></div>
+                  <button type="button" className="secret-crush-button" disabled={!realMode} onClick={() => {
+                    setSecretCrushUsername('')
+                    setSecretCrushMatch(null)
+                    setShowSecretCrushModal(true)
+                  }}><Sparkles size={15} />Secret Crush Match</button>
+                </div>
+
+                {realMode ? (
+                  <>
+                    <form className="confession-composer" onSubmit={(event) => void submitConfession(event)}>
+                      <div className="confession-type-tabs" role="group" aria-label="Choose a post type">
+                        <button type="button" className={confessionCategory === 'confession' ? 'selected' : ''} aria-pressed={confessionCategory === 'confession'} onClick={() => setConfessionCategory('confession')}>Confession</button>
+                        <button type="button" className={confessionCategory === 'crush' ? 'selected' : ''} aria-pressed={confessionCategory === 'crush'} onClick={() => setConfessionCategory('crush')}>Crush</button>
+                      </div>
+                      <textarea value={confessionContent} onChange={(event) => setConfessionContent(event.target.value)} maxLength={2000} placeholder={confessionCategory === 'crush' ? 'Share a sweet crush thought…' : 'Share what’s on your mind…'} aria-label={`${confessionCategory} text`} />
+                      <div className="confession-composer-footer">
+                        <label className="anonymous-toggle"><input type="checkbox" checked={confessionAnonymous} onChange={(event) => setConfessionAnonymous(event.target.checked)} /><span>Post Anonymously</span></label>
+                        <button type="submit" className="confession-post-button" disabled={confessionPosting || !confessionContent.trim()}>{confessionPosting ? 'Posting…' : 'Post'}<Send size={14} /></button>
+                      </div>
+                    </form>
+
+                    {confessionsLoading && !confessions.length && <div className="confession-empty"><span className="feed-loading-dot" />Loading confessions…</div>}
+                    {!confessionsLoading && !confessions.length && <div className="confession-empty"><Ghost size={24} /><strong>Nothing confessed yet</strong><span>Be the first to share a thought, anonymously or by handle.</span></div>}
+                    <div className="confession-list">
+                      {confessions.map((confession) => (
+                        <article className="confession-card" key={confession.id}>
+                          <header className="confession-card-header">
+                            <span className={`confession-author-icon ${confession.is_anonymous ? 'anonymous' : ''}`}>
+                              {confession.is_anonymous ? <Ghost size={15} /> : <UserRound size={15} />}
+                            </span>
+                            <strong>{confession.is_anonymous ? 'Anonymous' : `@${confession.author_handle ?? ''}`}</strong>
+                            <span className={`confession-category ${confession.category}`}>{confession.category === 'crush' ? 'Crush' : 'Confession'}</span>
+                            <time dateTime={confession.created_at}>{relativeTime(confession.created_at)}</time>
+                          </header>
+                          <p className="confession-content">{confession.content}</p>
+                          <div className="confession-actions">
+                            <button type="button" className={`confession-action ${confession.is_starred ? 'is-starred' : ''}`} onClick={() => void toggleConfessionStar(confession)} disabled={confessionStarBusy !== null} aria-pressed={confession.is_starred} aria-label={confession.is_starred ? 'Remove star' : 'Star confession'}>
+                              <Star size={15} fill={confession.is_starred ? 'currentColor' : 'none'} /><span>{confession.star_count || 'Star'}</span>
+                            </button>
+                            <button type="button" className="confession-action" onClick={() => void toggleConfessionCommentList(confession.id)} aria-expanded={openConfessionComments === confession.id}>
+                              <MessageSquare size={15} /><span>Comment</span>
+                            </button>
+                          </div>
+                          {openConfessionComments === confession.id && (
+                            <div className="confession-comments">
+                              {(confessionComments[confession.id] ?? []).map((comment) => (
+                                <div className="confession-comment" key={comment.id}>
+                                  <Avatar profile={comment.author} size="tiny" />
+                                  <div><strong>{visibleName(comment.author)}</strong><p>{comment.content}</p><time>{relativeTime(comment.created_at)}</time></div>
+                                </div>
+                              ))}
+                              <form className="confession-comment-form" onSubmit={(event) => void addConfessionComment(event, confession.id)}>
+                                <input value={confessionCommentText} onChange={(event) => setConfessionCommentText(event.target.value)} maxLength={1000} placeholder="Write a kind comment…" aria-label="Write a comment" />
+                                <button type="submit" disabled={confessionCommentBusy || !confessionCommentText.trim()} aria-label="Send comment"><Send size={14} /></button>
+                              </form>
+                            </div>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <div className="confession-empty"><Ghost size={24} /><strong>Sign in to join in</strong><span>Crush &amp; Confession is available for signed-in accounts.</span></div>
+                )}
+
+              </section>
+            )}
+            {tab === 'Chats' && <section className="chats-section">
               <div className="section-title-row chats-title">
-                <div><span className="section-kicker">{tab === 'Chats' ? 'YOUR PEOPLE' : 'PICK UP WHERE YOU LEFT OFF'}</span><h2>{tab === 'Chats' ? 'All chats' : 'Your chats'}</h2></div>
+                <div><span className="section-kicker">YOUR PEOPLE</span><h2>All chats</h2></div>
                 <div className="chat-list-actions">
                   <button className="new-chat-button" onClick={startNewChat} aria-label="Start a new chat"><MessageCircle size={17} /><span>New chat</span></button>
                   {tab === 'Chats' && (
@@ -2278,13 +2554,29 @@ export default function App() {
               ) : (
                 <div className="empty-state"><span className="empty-state-icon"><Users size={20} /></span><strong>{threadSearch ? 'No matches just yet' : 'No conversations yet'}</strong><p>{threadSearch ? 'Try another name or username in your chats.' : 'Start a private conversation with someone you know.'}</p><button className="button-secondary" onClick={startNewChat}>Find your people <ArrowUpRight size={14} /></button></div>
               )}
+            </section>}
+          </div>
+        )}
+
+        {showSecretCrushModal && (
+          <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSecretCrushModal(false) }}>
+            <section className="new-chat-modal secret-crush-modal" role="dialog" aria-modal="true" aria-labelledby="secret-crush-title">
+              <div className="modal-title-row"><div><span className="section-kicker">JUST BETWEEN YOU TWO</span><h2 id="secret-crush-title">Secret Crush Match</h2></div><button type="button" className="header-icon" onClick={() => setShowSecretCrushModal(false)} aria-label="Close"><X size={19} /></button></div>
+              <p className="secret-crush-description">Enter their @username. Your crush stays private unless they’ve added you too.</p>
+              <form onSubmit={(event) => void submitSecretCrush(event)}>
+                <label className="field-label" htmlFor="secret-crush-username">Their username</label>
+                <div className="secret-crush-input"><span>@</span><input id="secret-crush-username" value={secretCrushUsername} onChange={(event) => setSecretCrushUsername(event.target.value.replace(/^@/, '').replace(/[^a-zA-Z0-9_]/g, '').toLowerCase())} minLength={3} maxLength={24} pattern="[a-zA-Z0-9_]+" placeholder="username" required /></div>
+                <button type="submit" className="secret-crush-submit" disabled={secretCrushBusy || secretCrushUsername.length < 3}>{secretCrushBusy ? 'Checking privately…' : 'Send secret crush'}<Sparkles size={15} /></button>
+              </form>
+              {secretCrushMatch === true && <div className="secret-crush-match" role="status"><span>💕</span><strong>It’s a Match!</strong><small>You both secretly chose each other.</small></div>}
+              {secretCrushMatch === false && <div className="secret-crush-private" role="status"><LockKeyhole size={15} /><span>Your crush stays secret. We’ll only tell you if it’s mutual.</span></div>}
             </section>
           </div>
         )}
 
         {!activeThread && <nav className="bottom-nav" aria-label="Main navigation">
           {([
-            { name: 'Home' as const, Icon: MessageCircle },
+            { name: 'Home' as const, Icon: HomeIcon },
             { name: 'Chats' as const, Icon: Users },
             { name: 'Feed' as const, Icon: Newspaper },
             { name: 'Profile' as const, Icon: UserRound },
@@ -2300,7 +2592,7 @@ export default function App() {
                 setShowProfileSettings(false)
               }
             }} aria-current={tab === name ? 'page' : undefined}>
-              <span className="nav-icon-wrap"><Icon size={19} strokeWidth={tab === name ? 2.2 : 1.8} />{name === 'Chats' && threads.some((item) => item.messages.length > 0) && <i />}</span><span>{name}</span>
+              <span className="nav-icon-wrap"><Icon size={19} strokeWidth={tab === name ? 2.2 : 1.8} fill={name === 'Home' && tab === 'Home' ? '#5b5fef24' : 'none'} />{name === 'Chats' && threads.some((item) => item.messages.length > 0) && <i />}</span><span>{name}</span>
             </button>
           ))}
         </nav>}
