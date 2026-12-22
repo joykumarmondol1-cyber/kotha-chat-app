@@ -440,9 +440,6 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
         void loadSupabaseData(profile.id).catch((reason: unknown) => setErrorMessage(reason, 'Realtime refresh failed.'))
       })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversation_members' }, () => {
-        void loadSupabaseData(profile.id).catch((reason: unknown) => setErrorMessage(reason, 'Could not refresh message read status.'))
-      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
         void loadSupabaseData(profile.id).catch((reason: unknown) => setErrorMessage(reason, 'Could not refresh profiles.'))
       })
@@ -451,6 +448,56 @@ export default function App() {
       })
     return () => { void client.removeChannel(channel) }
   }, [realMode, profile?.id, loadSupabaseData])
+
+  const realtimeConversationIds = threads.map((thread) => thread.id).sort().join(',')
+
+  useEffect(() => {
+    if (!realMode || !profile || !supabase || !realtimeConversationIds) return
+    const client = supabase
+    const conversationIds = realtimeConversationIds.split(',')
+    const channel = client.channel(`kotha-read-receipts-${profile.id}`)
+
+    conversationIds.forEach((conversationId) => {
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'conversation_members',
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          const membership = payload.new as {
+            conversation_id?: string
+            user_id?: string
+            last_read_at?: string
+          }
+          console.log('Realtime conversation read receipt update', membership)
+          const conversationId = membership.conversation_id
+          const memberId = membership.user_id
+          const readAt = membership.last_read_at
+          if (!conversationId || !memberId || !readAt) return
+
+          setThreads((current) => current.map((thread) => {
+            if (thread.id !== conversationId) return thread
+            if (memberId === profile.id) {
+              const unreadCount = thread.messages.filter((item) =>
+                item.sender_id !== profile.id && Date.parse(item.created_at) > Date.parse(readAt)).length
+              return { ...thread, own_read_at: readAt, unreadCount }
+            }
+            return { ...thread, peer_read_at: readAt }
+          }))
+        },
+      )
+    })
+
+    channel.subscribe((status) => {
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        setError('Realtime read receipts could not be established. Check your Supabase Realtime settings.')
+      }
+    })
+    return () => { void client.removeChannel(channel) }
+  }, [realMode, profile?.id, realtimeConversationIds])
 
   useEffect(() => {
     if (!realMode || !activeThread || !profile || !supabase) return
@@ -1330,7 +1377,8 @@ export default function App() {
                         {item.is_silent && <BellOff size={10} />}
                         {dateLabel(item.created_at)}
                         {own && (
-                          activeThread.peer_read_at && activeThread.peer_read_at >= item.created_at
+                          activeThread.peer_read_at &&
+                          Date.parse(activeThread.peer_read_at) >= Date.parse(item.created_at)
                             ? <CheckCheck className="message-seen" size={12} />
                             : <Check size={11} />
                         )}
