@@ -243,14 +243,19 @@ export default function App() {
   }, [fullscreenMedia])
 
   const filteredThreads = useMemo(() => threads
-    .filter((thread) => {
+    .map((thread) => ({
+      thread,
+      latestMessage: thread.messages.reduce<Message | undefined>((latest, message) =>
+        !latest || (Date.parse(message.created_at) || 0) > (Date.parse(latest.created_at) || 0) ? message : latest, undefined),
+    }))
+    .filter(({ thread, latestMessage }) => {
       const query = threadSearch.toLowerCase().trim()
       return !query || thread.peer.full_name.toLowerCase().includes(query) || thread.peer.ghost_id.toLowerCase().includes(query) ||
-        thread.messages.at(-1)?.content?.toLowerCase().includes(query)
+        latestMessage?.content?.toLowerCase().includes(query)
     })
     .sort((left, right) => {
-      const leftTime = Date.parse(left.messages.at(-1)?.created_at ?? '') || 0
-      const rightTime = Date.parse(right.messages.at(-1)?.created_at ?? '') || 0
+      const leftTime = Date.parse(left.latestMessage?.created_at ?? '') || 0
+      const rightTime = Date.parse(right.latestMessage?.created_at ?? '') || 0
       return rightTime - leftTime
     }), [threads, threadSearch])
   const moodThreads = useMemo(() => {
@@ -1498,8 +1503,8 @@ export default function App() {
               {tab === 'Chats' && <label className="search-field chat-search" htmlFor="chat-search"><Search size={15} /><input id="chat-search" placeholder="Search your chats" value={threadSearch} onChange={(event) => setThreadSearch(event.target.value)} /></label>}
               {filteredThreads.length ? (
                 <div className="thread-list">
-                  {filteredThreads.map((thread, index) => {
-                    const last = thread.messages.at(-1)
+                  {filteredThreads.map(({ thread, latestMessage }, index) => {
+                    const last = latestMessage
                     return (
                       <button className="thread-row" key={thread.id} onClick={() => void openThread(thread.peer)}>
                         <span className="thread-avatar-wrap"><Avatar profile={thread.peer} /><i className={`presence-dot ${index < 2 ? 'present' : ''}`} /></span>
