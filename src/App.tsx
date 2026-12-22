@@ -242,11 +242,17 @@ export default function App() {
     return () => document.removeEventListener('keydown', handleEscape)
   }, [fullscreenMedia])
 
-  const filteredThreads = useMemo(() => threads.filter((thread) => {
-    const query = threadSearch.toLowerCase().trim()
-    return !query || thread.peer.full_name.toLowerCase().includes(query) || thread.peer.ghost_id.toLowerCase().includes(query) ||
-      thread.messages.at(-1)?.content?.toLowerCase().includes(query)
-  }), [threads, threadSearch])
+  const filteredThreads = useMemo(() => threads
+    .filter((thread) => {
+      const query = threadSearch.toLowerCase().trim()
+      return !query || thread.peer.full_name.toLowerCase().includes(query) || thread.peer.ghost_id.toLowerCase().includes(query) ||
+        thread.messages.at(-1)?.content?.toLowerCase().includes(query)
+    })
+    .sort((left, right) => {
+      const leftTime = Date.parse(left.messages.at(-1)?.created_at ?? '') || 0
+      const rightTime = Date.parse(right.messages.at(-1)?.created_at ?? '') || 0
+      return rightTime - leftTime
+    }), [threads, threadSearch])
   const moodThreads = useMemo(() => {
     const seenPeers = new Set<string>()
     return threads.filter(({ peer }) => {
