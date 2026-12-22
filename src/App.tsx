@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import {
   Archive, ArrowLeft, ArrowUpRight, BellOff, Camera, Check, CheckCheck, CheckSquare,
-  ChevronDown, ChevronLeft, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, Mic, MicOff, Play,
+  ChevronDown, ChevronLeft, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, Mic, MicOff, Pause, Play,
   MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Search, Send, Settings,
   Shield, ShieldCheck, Sparkles, Star, ThumbsUp, User, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
@@ -83,6 +83,95 @@ function audioFileExtension(mimeType: string) {
   if (mimeType.startsWith('audio/ogg')) return 'ogg'
   if (mimeType.startsWith('audio/mp4')) return 'm4a'
   return 'webm'
+}
+
+function VoiceMessagePlayer({ src, own = false }: { src: string; own?: boolean }) {
+  const audioRef = useRef<HTMLAudioElement>(null)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+
+  useEffect(() => {
+    const audio = audioRef.current
+    if (!audio) return
+
+    const updateTime = () => setCurrentTime(audio.currentTime)
+    const updateDuration = () => setDuration(Number.isFinite(audio.duration) ? audio.duration : 0)
+    const handlePlay = () => setIsPlaying(true)
+    const handlePause = () => setIsPlaying(false)
+    const handleEnded = () => {
+      setIsPlaying(false)
+      setCurrentTime(audio.duration)
+    }
+
+    updateTime()
+    updateDuration()
+    audio.addEventListener('timeupdate', updateTime)
+    audio.addEventListener('loadedmetadata', updateDuration)
+    audio.addEventListener('durationchange', updateDuration)
+    audio.addEventListener('play', handlePlay)
+    audio.addEventListener('pause', handlePause)
+    audio.addEventListener('ended', handleEnded)
+    return () => {
+      audio.removeEventListener('timeupdate', updateTime)
+      audio.removeEventListener('loadedmetadata', updateDuration)
+      audio.removeEventListener('durationchange', updateDuration)
+      audio.removeEventListener('play', handlePlay)
+      audio.removeEventListener('pause', handlePause)
+      audio.removeEventListener('ended', handleEnded)
+    }
+  }, [src])
+
+  function togglePlayback() {
+    const audio = audioRef.current
+    if (!audio) return
+    if (!audio.paused) {
+      audio.pause()
+      return
+    }
+    if (Number.isFinite(audio.duration) && audio.currentTime >= audio.duration) audio.currentTime = 0
+    void audio.play().catch((reason: unknown) => {
+      console.error('Could not play this voice message:', reason)
+      setIsPlaying(false)
+    })
+  }
+
+  function seekAudio(event: ChangeEvent<HTMLInputElement>) {
+    const audio = audioRef.current
+    if (!audio) return
+    const nextTime = Number(event.target.value)
+    audio.currentTime = nextTime
+    setCurrentTime(nextTime)
+  }
+
+  const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0
+  const shownTime = isPlaying ? currentTime : duration
+
+  return (
+    <div className={`voice-player ${own ? 'voice-player-own' : 'voice-player-peer'}`}>
+      <audio ref={audioRef} className="voice-player-audio" preload="metadata" src={src} aria-hidden="true" />
+      <button type="button" className="voice-player-play" onClick={togglePlayback} aria-label={isPlaying ? 'Pause voice message' : 'Play voice message'}>
+        {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+      </button>
+      <div className="voice-player-main">
+        <div className="voice-progress-track">
+          <span style={{ width: `${progress}%` }} />
+          <input
+            type="range"
+            min="0"
+            max={duration || 0}
+            step="0.1"
+            value={Math.min(currentTime, duration)}
+            onChange={seekAudio}
+            disabled={!duration}
+            aria-label="Seek voice message"
+            aria-valuetext={`${formatDuration(Math.floor(currentTime))} of ${formatDuration(Math.floor(duration))}`}
+          />
+        </div>
+        <span className="voice-player-time">{formatDuration(Math.floor(shownTime))}</span>
+      </div>
+    </div>
+  )
 }
 
 function visibleName(profile: Profile) {
@@ -1373,10 +1462,10 @@ export default function App() {
                 return (
                   <div className={`message-line ${own ? 'outgoing' : 'incoming'}`} key={item.id}>
                     {!own && <Avatar profile={activeThread.peer} size="tiny" />}
-                    <div className={`message-bubble ${own ? 'bubble-own' : 'bubble-peer'} ${item.is_vanish ? 'bubble-vanish' : ''}`}>
+                    <div className={`message-bubble ${own ? 'bubble-own' : 'bubble-peer'} ${item.is_vanish ? 'bubble-vanish' : ''} ${item.audio_url ? 'message-bubble-audio' : ''}`}>
                       {item.image_url && <button type="button" className="message-media-button" aria-label="View image full screen" onClick={() => { if (item.image_url) setFullscreenMedia({ kind: 'image', src: item.image_url }) }}><img className="message-image" src={item.image_url} alt="Shared image" /></button>}
                       {item.video_url && <button type="button" className="message-media-button video-message-button" aria-label="Play video full screen" onClick={() => { if (item.video_url) setFullscreenMedia({ kind: 'video', src: item.video_url }) }}><video className="message-video" src={item.video_url} muted preload="metadata" playsInline /><span className="video-play-overlay"><Play size={22} fill="currentColor" /></span></button>}
-                      {item.audio_url && <audio className="message-audio" controls preload="metadata" src={item.audio_url} aria-label="Voice message" />}
+                      {item.audio_url && <VoiceMessagePlayer src={item.audio_url} own={own} />}
                       {item.content && <p>{item.content}</p>}
                       <span className="message-meta">
                         {item.is_vanish && <span className="ephemeral-mark">◌ </span>}
@@ -1582,7 +1671,7 @@ export default function App() {
                   <div className="shared-item" key={item.id}>
                     {item.image_url && <button type="button" className="shared-media-preview" aria-label="View shared image full screen" onClick={() => { if (item.image_url) setFullscreenMedia({ kind: 'image', src: item.image_url }) }}><img src={item.image_url} alt="Shared in chat" /></button>}
                     {item.video_url && <button type="button" className="shared-media-preview shared-video-preview" aria-label="Play shared video full screen" onClick={() => { if (item.video_url) setFullscreenMedia({ kind: 'video', src: item.video_url }) }}><video src={item.video_url} muted preload="metadata" playsInline /><span className="video-play-overlay"><Play size={22} fill="currentColor" /></span></button>}
-                    {item.audio_url && <audio controls preload="metadata" src={item.audio_url} aria-label="Shared voice message" />}
+                    {item.audio_url && <VoiceMessagePlayer src={item.audio_url} />}
                     {item.content?.match(/https?:\/\/[^\s]+/g)?.map((url, index) => <a className="shared-link" href={url} target="_blank" rel="noreferrer" key={`${item.id}-${index}`}>{url}</a>)}
                     <small>{dateLabel(item.created_at)}</small>
                   </div>
