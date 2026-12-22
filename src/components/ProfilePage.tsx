@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { BellOff, Check, CircleHelp, LockKeyhole, LogOut, Settings2, ShieldCheck, Sparkles } from 'lucide-react'
+import { Bell, BellOff, Check, CircleHelp, LockKeyhole, LogOut, Settings2, ShieldCheck, Sparkles } from 'lucide-react'
 import { MOODS, type Mood, type Profile } from '../lib/types'
 import { moodLabel } from '../lib/demo'
 import { Avatar, Toggle } from './ui'
@@ -9,9 +9,11 @@ interface ProfilePageProps {
   updateProfile: (update: Partial<Profile>) => Promise<void>
   signOut: () => Promise<void>
   onEdit: () => void
+  notificationPermission: NotificationPermission | 'unsupported'
+  requestNotifications: () => Promise<void>
 }
 
-export default function ProfilePage({ profile, updateProfile, signOut, onEdit }: ProfilePageProps) {
+export default function ProfilePage({ profile, updateProfile, signOut, onEdit, notificationPermission, requestNotifications }: ProfilePageProps) {
   const [saving, setSaving] = useState(false)
   const privacyItems: { key: 'hide_phone' | 'default_vanish' | 'default_silent'; title: string; description: string; icon: typeof LockKeyhole }[] = [
     { key: 'hide_phone', title: 'Hide phone number', description: 'Ghost Mode · Only you see it', icon: LockKeyhole },
@@ -39,6 +41,14 @@ export default function ProfilePage({ profile, updateProfile, signOut, onEdit }:
       <section className="profile-section">
         <div className="section-title-row profile-section-title"><div><span className="section-kicker">LET THEM KNOW</span><h3>Set your mood</h3></div><span className="section-caption">Visible to your people</span></div>
         <div className="mood-grid">{MOODS.map((mood) => <button key={mood} className={`mood-choice ${profile.mood === mood ? 'selected' : ''}`} onClick={() => void changeMood(mood)} disabled={saving}><span>{moodLabel(mood)}</span>{mood}{profile.mood === mood && <Check size={13} />}</button>)}</div>
+      </section>
+      <section className="profile-section notification-settings">
+        <div className="section-title-row profile-section-title"><div><span className="section-kicker">STAY IN THE LOOP</span><h3>Notifications</h3></div><Bell size={17} className="privacy-shield" /></div>
+        <div className="privacy-card notification-settings-row">
+          <span className="privacy-icon"><Bell size={16} /></span>
+          <span className="privacy-copy"><strong>Browser alerts</strong><small>{notificationPermission === 'granted' ? 'Message and call alerts are enabled.' : notificationPermission === 'denied' ? 'Blocked. Change this in your browser settings.' : notificationPermission === 'unsupported' ? 'Not supported by this browser.' : 'Allow alerts for incoming messages and calls.'} Sound unlocks on your first tap in Kotha.</small></span>
+          <button type="button" className="notification-enable-button" onClick={() => void requestNotifications()} disabled={notificationPermission !== 'default'}>{notificationPermission === 'granted' ? 'Enabled' : notificationPermission === 'denied' ? 'Blocked' : notificationPermission === 'unsupported' ? 'Unavailable' : 'Enable'}</button>
+        </div>
       </section>
       <section className="profile-section privacy-section">
         <div className="section-title-row profile-section-title"><div><span className="section-kicker">JUST FOR YOU</span><h3>Privacy settings</h3></div><ShieldCheck size={17} className="privacy-shield" /></div>

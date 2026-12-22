@@ -13,6 +13,23 @@ self.addEventListener('activate', (event) => {
   )
 })
 
+self.addEventListener('notificationclick', (event) => {
+  const conversationId = event.notification.data?.conversationId
+  event.notification.close()
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      const target = clients.find((client) => 'focus' in client)
+      if (target) {
+        return target.focus().then((focusedClient) => {
+          focusedClient.postMessage({ type: 'kotha-open-chat', conversationId })
+        })
+      }
+      const url = new URL(conversationId ? `/?openChat=${encodeURIComponent(conversationId)}` : '/', self.location.origin)
+      return self.clients.openWindow(url.href)
+    }),
+  )
+})
+
 self.addEventListener('fetch', (event) => {
   const request = event.request
   const url = new URL(request.url)

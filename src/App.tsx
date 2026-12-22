@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import {
-  Archive, ArrowLeft, ArrowUpRight, BellOff, Camera, Check, CheckCheck, CheckSquare,
+  Archive, ArrowLeft, ArrowUpRight, Bell, BellOff, Camera, Check, CheckCheck, CheckSquare,
   ChevronDown, ChevronLeft, Ghost, Home as HomeIcon, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, MessageSquare, Mic, MicOff, Newspaper, Pause, Play,
   MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Repeat2, Rocket, Search, Send, Settings,
   Shield, ShieldCheck, Sparkles, Star, ThumbsUp, Trash2, User, UserRound, Users, Video, VideoOff, X,
@@ -69,6 +69,13 @@ type ConfessionComment = {
   author: Profile
 }
 
+type IncomingMessageBanner = {
+  id: string
+  conversationId: string
+  peer: Profile
+  preview: string
+}
+
 const countryConfig: Record<Country, { name: string; prefix: string; flag: string; digits: number[] }> = {
   IN: { name: 'India', prefix: '+91', flag: '🇮🇳', digits: [10] },
   BD: { name: 'Bangladesh', prefix: '+880', flag: '🇧🇩', digits: [10, 11] },
@@ -127,6 +134,10 @@ function dateLabel(value: string) {
 function formatDuration(seconds: number) {
   const minutes = Math.floor(seconds / 60)
   return `${minutes}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+function audioContextIsRunning(context: AudioContext) {
+  return context.state === 'running'
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -290,6 +301,11 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(
+    () => typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+  )
+  const [audioUnlocked, setAudioUnlocked] = useState(false)
+  const [incomingMessageBanner, setIncomingMessageBanner] = useState<IncomingMessageBanner | null>(null)
   const [showNewChat, setShowNewChat] = useState(false)
   const [showChatMenu, setShowChatMenu] = useState(false)
   const [showActiveChatMenu, setShowActiveChatMenu] = useState(false)
@@ -356,6 +372,14 @@ export default function App() {
   const newChatSearchRequest = useRef(0)
   const chatEnd = useRef<HTMLDivElement>(null)
   const localVideo = useRef<HTMLVideoElement>(null)
+  const audioContextRef = useRef<AudioContext | null>(null)
+  const audioUnlockedRef = useRef(false)
+  const activeThreadIdRef = useRef(activeThreadId)
+  const threadsRef = useRef(threads)
+  const openThreadRef = useRef<(peer: Profile) => Promise<void>>(async () => undefined)
+  const pendingNotificationConversationId = useRef<string | null>(null)
+  const mutedConversationIdsRef = useRef(mutedConversationIds)
+  const seenIncomingMessageIds = useRef(new Set<string>())
   const emojiPressTimer = useRef<number | null>(null)
   const longPressTriggered = useRef(false)
   const authUserId = useRef<string | null>(null)
@@ -363,12 +387,114 @@ export default function App() {
   const activeProfile = viewedProfile && viewedProfile.id !== profile?.id ? viewedProfile : profile
 
   const activeThread = threads.find((thread) => thread.id === activeThreadId) ?? null
+  const unreadTotal = threads.reduce((total, thread) => total + (thread.unreadCount ?? 0), 0)
+  activeThreadIdRef.current = activeThreadId
+  threadsRef.current = threads
+  openThreadRef.current = openThread
+  mutedConversationIdsRef.current = mutedConversationIds
   const visibleMessages = activeThread?.messages.filter((item) => {
     const query = chatSearchQuery.trim().toLowerCase()
     return !query || item.content?.toLowerCase().includes(query)
   }) ?? []
   const sharedItems = activeThread?.messages.filter((item) =>
     Boolean(item.image_url || item.video_url || item.audio_url || (item.content && /https?:\/\/\S+/i.test(item.content)))) ?? []
+
+  const unlockAudio = useCallback(async () => {
+    if (typeof window === 'undefined' || !window.AudioContext) return
+    let context = audioContextRef.current
+    if (!context || context.state === 'closed') {
+      context = new window.AudioContext()
+      audioContextRef.current = context
+    }
+    if (context.state === 'running') {
+      if (!audioUnlockedRef.current) {
+        audioUnlockedRef.current = true
+        setAudioUnlocked(true)
+      }
+      return
+    }
+    await context.resume()
+    audioUnlockedRef.current = audioContextIsRunning(context)
+    setAudioUnlocked(audioUnlockedRef.current)
+  }, [])
+
+  const playNotificationTone = useCallback((kind: 'message' | 'call') => {
+    const context = audioContextRef.current
+    if (!context || context.state !== 'running') return
+    const notes = kind === 'call'
+      ? [{ frequency: 660, offset: 0 }, { frequency: 880, offset: 0.2 }, { frequency: 660, offset: 0.4 }]
+      : [{ frequency: 740, offset: 0 }, { frequency: 988, offset: 0.13 }]
+    const duration = kind === 'call' ? 0.19 : 0.28
+    const startAt = context.currentTime
+    notes.forEach(({ frequency, offset }) => {
+      const oscillator = context.createOscillator()
+      const gain = context.createGain()
+      const start = startAt + offset
+      oscillator.type = 'sine'
+      oscillator.frequency.setValueAtTime(frequency, start)
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.exponentialRampToValueAtTime(kind === 'call' ? 0.045 : 0.055, start + 0.025)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration)
+      oscillator.connect(gain)
+      gain.connect(context.destination)
+      oscillator.start(start)
+      oscillator.stop(start + duration + 0.02)
+    })
+  }, [])
+
+  const notifyInBackground = useCallback(async (title: string, body: string, conversationId: string, tag: string) => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !document.hidden) return
+    const options: NotificationOptions = {
+      body,
+      icon: '/kotha.svg',
+      tag,
+      data: { conversationId },
+    }
+    if ('serviceWorker' in navigator) {
+      try {
+        const registration = await navigator.serviceWorker.getRegistration()
+        if (registration) {
+          await registration.showNotification(title, options)
+          return
+        }
+      } catch (reason) {
+        console.warn('Kotha could not display a service-worker notification; using the browser notification instead.', reason)
+      }
+    }
+    try {
+      const notification = new Notification(title, options)
+      notification.onclick = () => {
+        notification.close()
+        window.focus()
+        window.dispatchEvent(new CustomEvent('kotha-open-chat', { detail: { conversationId } }))
+      }
+    } catch (reason) {
+      console.warn('Kotha could not display a browser notification.', reason)
+    }
+  }, [])
+
+  useEffect(() => {
+    const handleFirstInteraction = () => {
+      void unlockAudio().catch((reason: unknown) => console.warn('Kotha could not unlock notification audio.', reason))
+    }
+    document.addEventListener('pointerdown', handleFirstInteraction, { passive: true })
+    return () => document.removeEventListener('pointerdown', handleFirstInteraction)
+  }, [unlockAudio])
+
+  useEffect(() => () => {
+    const context = audioContextRef.current
+    if (context && context.state !== 'closed') void context.close()
+  }, [])
+
+  useEffect(() => {
+    document.title = unreadTotal > 0 ? `(${unreadTotal > 99 ? '99+' : unreadTotal}) Kotha` : 'Kotha'
+  }, [unreadTotal])
+
+  useEffect(() => {
+    if (!incomingMessageBanner) return
+    const timer = window.setTimeout(() => setIncomingMessageBanner(null), 6500)
+    return () => window.clearTimeout(timer)
+  }, [incomingMessageBanner?.id])
 
   useEffect(() => {
     if (!showChatMenu) return
@@ -1084,6 +1210,24 @@ export default function App() {
   const reportCallError = useCallback((reason: unknown, fallback: string) => {
     setErrorMessage(reason, fallback)
   }, [])
+  const requestNotifications = useCallback(async () => {
+    if (typeof Notification === 'undefined') {
+      setNotificationPermission('unsupported')
+      setNotice('Browser notifications are not supported here.')
+      return
+    }
+    void unlockAudio().catch((reason: unknown) => console.warn('Kotha could not unlock notification audio.', reason))
+    try {
+      const permission = await Notification.requestPermission()
+      setNotificationPermission(permission)
+      if (permission === 'granted') setNotice('Notifications are enabled for Kotha.')
+      else if (permission === 'denied') setNotice('Notifications are blocked. Allow them for Kotha in your browser settings.')
+      else setNotice('Notification permission was not granted.')
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not request notification permission.')
+    }
+  }, [unlockAudio])
+
   const focusIncomingCall = useCallback((thread: Thread) => {
     setActiveThreadId(thread.id)
     setTab('Chats')
@@ -1096,6 +1240,25 @@ export default function App() {
     onIncoming: focusIncomingCall,
     onNotice: setNotice,
   })
+
+  useEffect(() => {
+    if (!call || call.direction !== 'incoming' || call.status !== 'ringing') return
+    const senderName = call.thread.peer.ghost_id ? `@${call.thread.peer.ghost_id}` : visibleName(call.thread.peer)
+    void notifyInBackground(
+      `Incoming call from ${senderName}`,
+      `${call.media === 'video' ? 'Video' : 'Voice'} call`,
+      call.thread.id,
+      `kotha-call-${call.thread.id}`,
+    )
+  }, [call?.direction, call?.status, call?.thread.id, call?.thread.peer.ghost_id, call?.thread.peer.full_name, call?.media, notifyInBackground])
+
+  useEffect(() => {
+    if (!audioUnlocked || !call || call.direction !== 'incoming' || call.status !== 'ringing') return
+    playNotificationTone('call')
+    const ringtone = window.setInterval(() => playNotificationTone('call'), 1800)
+    return () => window.clearInterval(ringtone)
+  }, [audioUnlocked, call?.direction, call?.status, call?.thread.id, playNotificationTone])
+
   const voiceRecorder = useVoiceMessageRecorder({ onError: reportCallError, onNotice: setNotice })
   const { isStarting: isStartingVoice, isRecording: isRecordingVoice, elapsedSeconds: voiceDuration, preview: voicePreview } = voiceRecorder
 
@@ -1259,7 +1422,43 @@ export default function App() {
     if (!realMode || !profile || !supabase) return
     const client = supabase
     const channel = client.channel(`kotha-live-${profile.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, (payload) => {
+        if (payload.eventType === 'INSERT') {
+          const message = payload.new as Message
+          const thread = threadsRef.current.find((item) => item.id === message.conversation_id)
+          if (
+            thread
+            && message.id
+            && message.sender_id !== profile.id
+            && activeThreadIdRef.current !== message.conversation_id
+            && !seenIncomingMessageIds.current.has(message.id)
+          ) {
+            seenIncomingMessageIds.current.add(message.id)
+            if (seenIncomingMessageIds.current.size > 500) {
+              const oldestIds = [...seenIncomingMessageIds.current].slice(0, 250)
+              oldestIds.forEach((id) => seenIncomingMessageIds.current.delete(id))
+            }
+            const preview = message.video_url
+              ? 'Video'
+              : message.image_url
+                ? 'Photo'
+                : message.audio_url
+                  ? 'Voice message'
+                  : message.content?.trim() || 'New message'
+            const muted = mutedConversationIdsRef.current.includes(message.conversation_id)
+            if (!muted) {
+              setIncomingMessageBanner({ id: message.id, conversationId: thread.id, peer: thread.peer, preview })
+              setThreads((current) => current.map((item) => item.id === thread.id
+                ? { ...item, unreadCount: (item.unreadCount ?? 0) + 1 }
+                : item))
+              if (!message.is_silent) {
+                playNotificationTone('message')
+                const senderName = thread.peer.ghost_id ? `@${thread.peer.ghost_id}` : visibleName(thread.peer)
+                void notifyInBackground(`Message from ${senderName}`, preview, thread.id, `kotha-message-${thread.id}`)
+              }
+            }
+          }
+        }
         void loadSupabaseData(profile.id).catch((reason: unknown) => setErrorMessage(reason, 'Realtime refresh failed.'))
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
@@ -1269,7 +1468,7 @@ export default function App() {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setError('Realtime connection could not be established. Check your Supabase Realtime settings.')
       })
     return () => { void client.removeChannel(channel) }
-  }, [realMode, profile?.id, loadSupabaseData])
+  }, [realMode, profile?.id, loadSupabaseData, playNotificationTone, notifyInBackground])
 
   useEffect(() => {
     if (!realMode || !profile || !supabase) return
@@ -1580,6 +1779,44 @@ export default function App() {
     setShowNewChat(false)
     setTab('Chats')
   }
+
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const conversationId = url.searchParams.get('openChat')
+    if (!conversationId) return
+    pendingNotificationConversationId.current = conversationId
+    url.searchParams.delete('openChat')
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+  }, [])
+
+  useEffect(() => {
+    const openFromNotification = (event: Event) => {
+      const detail = (event as CustomEvent<{ conversationId?: unknown }>).detail
+      if (typeof detail?.conversationId !== 'string') return
+      const thread = threadsRef.current.find((item) => item.id === detail.conversationId)
+      if (thread) void openThreadRef.current(thread.peer)
+      else pendingNotificationConversationId.current = detail.conversationId
+    }
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type !== 'kotha-open-chat' || typeof event.data.conversationId !== 'string') return
+      window.dispatchEvent(new CustomEvent('kotha-open-chat', { detail: { conversationId: event.data.conversationId } }))
+    }
+    window.addEventListener('kotha-open-chat', openFromNotification)
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage)
+    return () => {
+      window.removeEventListener('kotha-open-chat', openFromNotification)
+      if ('serviceWorker' in navigator) navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage)
+    }
+  }, [])
+
+  useEffect(() => {
+    const conversationId = pendingNotificationConversationId.current
+    if (!conversationId) return
+    const thread = threads.find((item) => item.id === conversationId)
+    if (!thread) return
+    pendingNotificationConversationId.current = null
+    void openThreadRef.current(thread.peer)
+  }, [threads])
 
   async function sendMessage(silent: boolean, mediaFile?: File, contentOverride?: string) {
     const content = contentOverride === undefined ? messageText.trim() || null : contentOverride
@@ -2158,6 +2395,19 @@ export default function App() {
           )}
         </header>
 
+        {incomingMessageBanner && (
+          <div className="incoming-message-banner" role="status" aria-live="polite">
+            <button type="button" className="incoming-message-open" onClick={() => {
+              const { peer } = incomingMessageBanner
+              setIncomingMessageBanner(null)
+              void openThread(peer)
+            }}>
+              <Avatar profile={incomingMessageBanner.peer} size="small" />
+              <span><strong>New message · {incomingMessageBanner.peer.ghost_id ? `@${incomingMessageBanner.peer.ghost_id}` : visibleName(incomingMessageBanner.peer)}</strong><small>{incomingMessageBanner.preview}</small></span>
+            </button>
+            <button type="button" className="incoming-message-dismiss" aria-label="Dismiss message alert" onClick={() => setIncomingMessageBanner(null)}><X size={15} /></button>
+          </div>
+        )}
         {error && <div className="app-alert" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError('')}><X size={15} /></button></div>}
         {notice && <div className="app-notice"><span>{notice}</span><button aria-label="Dismiss notice" onClick={() => setNotice('')}><X size={15} /></button></div>}
 
@@ -2260,7 +2510,7 @@ export default function App() {
           showProfileSettings ? (
             <section className="profile-settings-screen">
               <button type="button" className="profile-back-button" onClick={() => setShowProfileSettings(false)}><ArrowLeft size={15} />Back to timeline</button>
-              <ProfilePage profile={profile} updateProfile={updateProfile} signOut={signOut} onEdit={() => {
+              <ProfilePage profile={profile} updateProfile={updateProfile} signOut={signOut} notificationPermission={notificationPermission} requestNotifications={requestNotifications} onEdit={() => {
                 setDisplayName(profile.full_name)
                 setGhostId(profile.ghost_id)
                 setAvatarUrl(profile.avatar_url)
@@ -2276,7 +2526,14 @@ export default function App() {
                   <span>@{activeProfile.ghost_id}</span>
                   <small>{profilePosts.length} {profilePosts.length === 1 ? 'post' : 'posts'}</small>
                 </div>
-                {activeProfile.id === profile.id && <button type="button" className="edit-profile" onClick={() => setShowProfileSettings(true)}>Edit profile</button>}
+                {activeProfile.id === profile.id && (
+                  <>
+                    <button type="button" className="notification-enable-button profile-notification-button" aria-label="Enable browser notifications" title="Enable browser notifications" onClick={() => void requestNotifications()} disabled={notificationPermission !== 'default'}>
+                      <Bell size={12} />{notificationPermission === 'granted' ? 'On' : notificationPermission === 'denied' ? 'Blocked' : notificationPermission === 'unsupported' ? 'N/A' : 'Enable'}
+                    </button>
+                    <button type="button" className="edit-profile" onClick={() => setShowProfileSettings(true)}>Edit profile</button>
+                  </>
+                )}
               </header>
               <div className="profile-timeline-title"><span className="section-kicker">TIMELINE</span><h3>Posts</h3></div>
               {profilePostsLoading && !profilePosts.length && <div className="feed-empty"><span className="feed-loading-dot" />Loading posts…</div>}
@@ -2592,7 +2849,7 @@ export default function App() {
                 setShowProfileSettings(false)
               }
             }} aria-current={tab === name ? 'page' : undefined}>
-              <span className="nav-icon-wrap"><Icon size={19} strokeWidth={tab === name ? 2.2 : 1.8} fill={name === 'Home' && tab === 'Home' ? '#5b5fef24' : 'none'} />{name === 'Chats' && threads.some((item) => item.messages.length > 0) && <i />}</span><span>{name}</span>
+              <span className="nav-icon-wrap"><Icon size={19} strokeWidth={tab === name ? 2.2 : 1.8} fill={name === 'Home' && tab === 'Home' ? '#5b5fef24' : 'none'} />{name === 'Chats' && unreadTotal > 0 && <span className="nav-unread-badge" aria-label={`${unreadTotal} unread messages`}>{unreadTotal > 9 ? '9+' : unreadTotal}</span>}</span><span>{name}</span>
             </button>
           ))}
         </nav>}
@@ -2696,9 +2953,9 @@ export default function App() {
               {call.media === 'audio' && <audio ref={remoteAudio} autoPlay playsInline />}
               {audioNeedsTap && <button className="enable-call-audio" onClick={() => void enableRemoteAudio()}>Tap to enable call audio</button>}
               {call.direction === 'incoming' && call.status === 'ringing' ? (
-                <div className="call-actions">
-                  <button className="call-action decline" aria-label="Decline call" onClick={() => void declineCall()}><PhoneOff size={20} /></button>
-                  <button className="call-action answer" aria-label="Answer call" onClick={() => void answerCall()}><PhoneCall size={20} /></button>
+                <div className="call-actions incoming-call-actions">
+                  <button className="call-action decline" aria-label="Decline call" onClick={() => void declineCall()}><PhoneOff size={19} /><span>Decline</span></button>
+                  <button className="call-action answer" aria-label="Accept call" onClick={() => void answerCall()}><PhoneCall size={19} /><span>Accept</span></button>
                 </div>
               ) : (
                 <div className="call-actions">
