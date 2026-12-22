@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import {
   Archive, ArrowLeft, ArrowUpRight, BellOff, Camera, Check, CheckCheck, CheckSquare,
-  ChevronDown, ChevronLeft, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, Mic, MicOff, Pause, Play,
-  MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Search, Send, Settings,
+  ChevronDown, ChevronLeft, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, MessageSquare, Mic, MicOff, Newspaper, Pause, Play,
+  MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Repeat2, Rocket, Search, Send, Settings,
   Shield, ShieldCheck, Sparkles, Star, ThumbsUp, User, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
@@ -16,9 +16,36 @@ import ProfilePage from './components/ProfilePage'
 import { Avatar, Brand, Toggle } from './components/ui'
 
 type Screen = 'login' | 'otp' | 'setup' | 'app'
-type Tab = 'Home' | 'Chats' | 'Profile'
+type Tab = 'Home' | 'Chats' | 'Feed' | 'Profile'
 type Country = 'IN' | 'BD'
 type ChatWallpaper = 'default' | 'lavender' | 'mint' | 'sand'
+
+type FeedPostRow = {
+  id: string
+  user_id: string
+  content: string | null
+  image_url: string | null
+  shares_count: number
+  shared_from_post_id: string | null
+  created_at: string
+}
+
+type FeedPost = FeedPostRow & {
+  author: Profile
+  sharedFromAuthor: Profile | null
+  image_src: string | null
+  starCount: number
+  starredByMe: boolean
+}
+
+type FeedComment = {
+  id: string
+  post_id: string
+  user_id: string
+  content: string
+  created_at: string
+  author: Profile
+}
 
 const countryConfig: Record<Country, { name: string; prefix: string; flag: string; digits: number[] }> = {
   IN: { name: 'India', prefix: '+91', flag: '🇮🇳', digits: [10] },
@@ -58,6 +85,16 @@ function timeLabel(value?: string) {
   if (diff < 24 * 60 * 60_000) return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   if (diff < 48 * 60 * 60_000) return 'Yesterday'
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
+function relativeTime(value: string) {
+  const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 1000))
+  if (seconds < 10) return 'now'
+  if (seconds < 60) return `${seconds}s ago`
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`
+  if (seconds < 604800) return `${Math.floor(seconds / 86400)}d ago`
+  return new Date(value).toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
 function dateLabel(value: string) {
@@ -246,10 +283,23 @@ export default function App() {
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   const [startingPhoneCall, setStartingPhoneCall] = useState(false)
   const [sendingVoiceMessage, setSendingVoiceMessage] = useState(false)
+  const [feedPosts, setFeedPosts] = useState<FeedPost[]>([])
+  const [feedLoaded, setFeedLoaded] = useState(false)
+  const [feedLoading, setFeedLoading] = useState(false)
+  const [feedPostText, setFeedPostText] = useState('')
+  const [feedImageFile, setFeedImageFile] = useState<File | null>(null)
+  const [feedImagePreview, setFeedImagePreview] = useState<string | null>(null)
+  const [feedPosting, setFeedPosting] = useState(false)
+  const [feedComments, setFeedComments] = useState<Record<string, FeedComment[]>>({})
+  const [openFeedComments, setOpenFeedComments] = useState<string | null>(null)
+  const [feedCommentText, setFeedCommentText] = useState('')
+  const [feedCommentBusy, setFeedCommentBusy] = useState(false)
+  const [feedActionBusy, setFeedActionBusy] = useState<string | null>(null)
   const [peerTyping, setPeerTyping] = useState(false)
   const typingChannel = useRef<RealtimeChannel | null>(null)
   const typingStopTimer = useRef<number | null>(null)
   const imageInput = useRef<HTMLInputElement>(null)
+  const feedImageInput = useRef<HTMLInputElement>(null)
   const avatarInput = useRef<HTMLInputElement>(null)
   const otpInput = useRef<HTMLInputElement>(null)
   const chatMenuRef = useRef<HTMLDivElement>(null)
@@ -359,6 +409,304 @@ export default function App() {
   const setErrorMessage = (reason: unknown, fallback: string) => {
     setError(reason instanceof Error ? reason.message : fallback)
   }
+  const refreshFeed = useCallback(async () => {
+    if (!supabase || !realMode || !profile) {
+      setFeedPosts([])
+      setFeedLoaded(false)
+      setFeedLoading(false)
+      return
+    }
+    const client = supabase
+
+    setFeedLoading(true)
+    try {
+      const { data: postData, error: postError } = await supabase
+        .from('posts')
+        .select('id,user_id,content,image_url,shares_count,shared_from_post_id,created_at')
+        .order('created_at', { ascending: false })
+        .limit(100)
+      if (postError) throw postError
+      const posts = (postData ?? []) as FeedPostRow[]
+      if (!posts.length) {
+        setFeedPosts([])
+        setFeedLoaded(true)
+        return
+      }
+
+      const postIds = posts.map((post) => post.id)
+      const sharedIds = [...new Set(posts.flatMap((post) => post.shared_from_post_id ? [post.shared_from_post_id] : []))]
+      const [{ data: stars, error: starsError }, { data: originals, error: originalsError }] = await Promise.all([
+        supabase.from('post_stars').select('post_id,user_id').in('post_id', postIds),
+        sharedIds.length
+          ? supabase.from('posts').select('id,user_id').in('id', sharedIds)
+          : Promise.resolve({ data: [], error: null }),
+      ])
+      if (starsError) throw starsError
+      if (originalsError) throw originalsError
+
+      const profileIds = [...new Set([
+        ...posts.map((post) => post.user_id),
+        ...((originals ?? []) as { id: string; user_id: string }[]).map((post) => post.user_id),
+      ])]
+      const { data: profiles, error: profilesError } = await supabase
+        .from('profiles')
+        .select('id,ghost_id,full_name,avatar_url,mood,hide_phone,default_silent,default_vanish')
+        .in('id', profileIds)
+      if (profilesError) throw profilesError
+      const profileMap = new Map((profiles ?? []).map((item) => [item.id, item as Profile]))
+      const originalAuthorIds = new Map(((originals ?? []) as { id: string; user_id: string }[]).map((post) => [post.id, post.user_id]))
+      const starRows = (stars ?? []) as { post_id: string; user_id: string }[]
+
+      const mappedPosts = await Promise.all(posts.map(async (post): Promise<FeedPost> => {
+        const author = profileMap.get(post.user_id)
+        if (!author) throw new Error('A feed post author could not be found.')
+        const sharedAuthorId = post.shared_from_post_id ? originalAuthorIds.get(post.shared_from_post_id) : undefined
+        const sharedFromAuthor = sharedAuthorId ? profileMap.get(sharedAuthorId) ?? null : null
+        let imageSrc: string | null = null
+        if (post.image_url) {
+          if (/^https?:\/\//i.test(post.image_url)) {
+            imageSrc = post.image_url
+          } else {
+            const { data, error: imageError } = await client.storage.from('post-images').createSignedUrl(post.image_url, 3600)
+            if (imageError) throw imageError
+            imageSrc = data.signedUrl
+          }
+        }
+        const postStars = starRows.filter((star) => star.post_id === post.id)
+        return {
+          ...post,
+          author,
+          sharedFromAuthor,
+          image_src: imageSrc,
+          starCount: postStars.length,
+          starredByMe: postStars.some((star) => star.user_id === profile.id),
+        }
+      }))
+      setFeedPosts(mappedPosts)
+      setFeedLoaded(true)
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not load the feed.')
+    } finally {
+      setFeedLoading(false)
+    }
+  }, [profile?.id, realMode])
+
+  const loadFeedComments = useCallback(async (postId: string) => {
+    if (!supabase) return
+    const { data: commentData, error: commentsError } = await supabase
+      .from('post_comments')
+      .select('id,post_id,user_id,content,created_at')
+      .eq('post_id', postId)
+      .order('created_at', { ascending: true })
+    if (commentsError) {
+      setErrorMessage(commentsError, 'Could not load post comments.')
+      return
+    }
+    const comments = commentData ?? []
+    if (!comments.length) {
+      setFeedComments((current) => ({ ...current, [postId]: [] }))
+      return
+    }
+    const authorIds = [...new Set(comments.map((comment) => comment.user_id))]
+    const { data: profiles, error: profilesError } = await supabase
+      .from('profiles')
+      .select('id,ghost_id,full_name,avatar_url,mood,hide_phone,default_silent,default_vanish')
+      .in('id', authorIds)
+    if (profilesError) {
+      setErrorMessage(profilesError, 'Could not load comment authors.')
+      return
+    }
+    const profileMap = new Map((profiles ?? []).map((item) => [item.id, item as Profile]))
+    const mappedComments = comments.flatMap((comment): FeedComment[] => {
+      const author = profileMap.get(comment.user_id)
+      return author ? [{ ...comment, author }] : []
+    })
+    setFeedComments((current) => ({ ...current, [postId]: mappedComments }))
+  }, [])
+
+  useEffect(() => {
+    void refreshFeed()
+  }, [refreshFeed])
+
+  useEffect(() => {
+    if (!realMode || !profile || !supabase) return
+    const client = supabase
+    const channel = client.channel(`kotha-feed-${profile.id}`)
+    const refresh = () => {
+      void refreshFeed()
+      if (openFeedComments) void loadFeedComments(openFeedComments)
+    }
+    channel
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'post_stars' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments' }, refresh)
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setError('Feed realtime updates could not be established.')
+        }
+      })
+    return () => { void client.removeChannel(channel) }
+  }, [realMode, profile?.id, openFeedComments, refreshFeed, loadFeedComments])
+
+  useEffect(() => {
+    if (!feedImagePreview) return
+    return () => URL.revokeObjectURL(feedImagePreview)
+  }, [feedImagePreview])
+
+  useEffect(() => {
+    if (window.location.hash.startsWith('#feed/')) setTab('Feed')
+  }, [])
+
+  useEffect(() => {
+    if (tab !== 'Feed' || !feedPosts.length || !window.location.hash.startsWith('#feed/')) return
+    const postId = window.location.hash.slice('#feed/'.length)
+    document.getElementById(`feed-post-${postId}`)?.scrollIntoView({ block: 'center' })
+  }, [tab, feedPosts])
+
+  function chooseFeedImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+      setError('Choose a JPG, PNG, WebP, or GIF image.')
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Feed images must be smaller than 5 MB.')
+      return
+    }
+    setError('')
+    setFeedImageFile(file)
+    setFeedImagePreview(URL.createObjectURL(file))
+  }
+
+  async function publishFeedPost(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!supabase || !realMode || !profile || (!feedPostText.trim() && !feedImageFile) || feedPosting) return
+    setError('')
+    setFeedPosting(true)
+    let uploadedPath: string | null = null
+    try {
+      if (feedImageFile) {
+        const extension: Record<string, string> = {
+          'image/jpeg': 'jpg',
+          'image/png': 'png',
+          'image/webp': 'webp',
+          'image/gif': 'gif',
+        }
+        const path = `${profile.id}/${createUuid()}.${extension[feedImageFile.type]}`
+        const { error: uploadError } = await supabase.storage
+          .from('post-images')
+          .upload(path, feedImageFile, { contentType: feedImageFile.type })
+        if (uploadError) throw uploadError
+        uploadedPath = path
+      }
+
+      const { error: postError } = await supabase.from('posts').insert({
+        user_id: profile.id,
+        content: feedPostText.trim() || null,
+        image_url: uploadedPath,
+      })
+      if (postError) throw postError
+
+      setFeedPostText('')
+      setFeedImageFile(null)
+      setFeedImagePreview(null)
+      setNotice('Posted to your feed.')
+      void refreshFeed()
+    } catch (reason) {
+      if (uploadedPath) {
+        const { error: cleanupError } = await supabase.storage.from('post-images').remove([uploadedPath])
+        if (cleanupError) console.warn('Could not remove an unsent feed image.', cleanupError)
+      }
+      setErrorMessage(reason, 'Your post could not be published.')
+    } finally {
+      setFeedPosting(false)
+    }
+  }
+
+  async function togglePostStar(post: FeedPost) {
+    if (!supabase || !profile || feedActionBusy) return
+    setFeedActionBusy(post.id)
+    setError('')
+    try {
+      const result = post.starredByMe
+        ? await supabase.from('post_stars').delete().eq('post_id', post.id).eq('user_id', profile.id)
+        : await supabase.from('post_stars').insert({ post_id: post.id, user_id: profile.id })
+      if (result.error) throw result.error
+      setFeedPosts((current) => current.map((item) => item.id === post.id
+        ? { ...item, starredByMe: !post.starredByMe, starCount: Math.max(0, item.starCount + (post.starredByMe ? -1 : 1)) }
+        : item))
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not update your star.')
+    } finally {
+      setFeedActionBusy(null)
+    }
+  }
+
+  async function quickSharePost(post: FeedPost) {
+    if (!supabase || feedActionBusy) return
+    setFeedActionBusy(post.id)
+    setError('')
+    try {
+      const { error: shareError } = await supabase.rpc('quick_share_post', { target_post_id: post.id })
+      if (shareError) throw shareError
+      setNotice('Shared to your feed!')
+      void refreshFeed()
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not share this post.')
+    } finally {
+      setFeedActionBusy(null)
+    }
+  }
+
+  async function sharePostLink(post: FeedPost) {
+    const url = `${window.location.origin}${window.location.pathname}#feed/${post.id}`
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Kotha feed post', text: post.content ?? 'A photo shared on Kotha', url })
+      } else {
+        await navigator.clipboard.writeText(url)
+        setNotice('Post link copied.')
+      }
+    } catch (reason) {
+      if (reason instanceof DOMException && reason.name === 'AbortError') return
+      setErrorMessage(reason, 'Could not share or copy the post link.')
+    }
+  }
+
+  async function toggleFeedComments(postId: string) {
+    if (openFeedComments === postId) {
+      setOpenFeedComments(null)
+      setFeedCommentText('')
+      return
+    }
+    setOpenFeedComments(postId)
+    setFeedCommentText('')
+    await loadFeedComments(postId)
+  }
+
+  async function addFeedComment(event: FormEvent<HTMLFormElement>, postId: string) {
+    event.preventDefault()
+    if (!supabase || !profile || !feedCommentText.trim() || feedCommentBusy) return
+    setFeedCommentBusy(true)
+    setError('')
+    try {
+      const { error: commentError } = await supabase.from('post_comments').insert({
+        post_id: postId,
+        user_id: profile.id,
+        content: feedCommentText.trim(),
+      })
+      if (commentError) throw commentError
+      setFeedCommentText('')
+      await loadFeedComments(postId)
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not add your comment.')
+    } finally {
+      setFeedCommentBusy(false)
+    }
+  }
+
   const reportCallError = useCallback((reason: unknown, fallback: string) => {
     setErrorMessage(reason, fallback)
   }, [])
@@ -1539,6 +1887,92 @@ export default function App() {
             setAvatarUrl(profile.avatar_url)
             setScreen('setup')
           }} />
+        ) : tab === 'Feed' ? (
+          <section className="feed-view" aria-label="News feed">
+            {realMode ? (
+              <>
+                <form className="feed-composer" onSubmit={(event) => void publishFeedPost(event)}>
+                  <div className="feed-composer-top">
+                    <Avatar profile={profile} size="small" />
+                    <textarea
+                      value={feedPostText}
+                      onChange={(event) => setFeedPostText(event.target.value)}
+                      placeholder="What's on your mind?"
+                      maxLength={4000}
+                      aria-label="What's on your mind?"
+                    />
+                  </div>
+                  {feedImagePreview && (
+                    <div className="feed-image-preview">
+                      <img src={feedImagePreview} alt="Selected post attachment" />
+                      <button type="button" aria-label="Remove attached image" onClick={() => {
+                        setFeedImageFile(null)
+                        setFeedImagePreview(null)
+                      }}><X size={15} /></button>
+                    </div>
+                  )}
+                  <div className="feed-composer-actions">
+                    <input ref={feedImageInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={chooseFeedImage} />
+                    <button type="button" className="feed-attach-button" onClick={() => feedImageInput.current?.click()}><ImagePlus size={16} />Photo</button>
+                    <button type="submit" className="feed-post-button" disabled={feedPosting || (!feedPostText.trim() && !feedImageFile)}>
+                      {feedPosting ? 'Posting…' : 'Post'}<Send size={14} />
+                    </button>
+                  </div>
+                </form>
+
+                {feedLoading && !feedPosts.length && <div className="feed-empty"><span className="feed-loading-dot" />Loading your feed…</div>}
+                {!feedLoading && feedLoaded && feedPosts.length === 0 && (
+                  <div className="feed-empty"><Newspaper size={25} /><strong>Your feed starts here</strong><span>Share a thought or photo with your community.</span></div>
+                )}
+                <div className="feed-post-list">
+                  {feedPosts.map((post) => (
+                    <article className="feed-post" id={`feed-post-${post.id}`} key={post.id}>
+                      {post.sharedFromAuthor && <div className="feed-shared-label"><Repeat2 size={13} />Shared from {visibleName(post.sharedFromAuthor)}</div>}
+                      <header className="feed-post-header">
+                        <Avatar profile={post.author} size="small" />
+                        <div className="feed-post-author">
+                          <strong>{visibleName(post.author)}</strong>
+                          <time dateTime={post.created_at}>{relativeTime(post.created_at)}</time>
+                        </div>
+                      </header>
+                      {post.content && <p className="feed-post-content">{post.content}</p>}
+                      {post.image_src && <button type="button" className="feed-post-image-button" onClick={() => setFullscreenMedia({ kind: 'image', src: post.image_src! })} aria-label="View post image full screen"><img className="feed-post-image" src={post.image_src} alt="Image attached to post" /></button>}
+                      <div className="feed-action-bar">
+                        <button type="button" className={`feed-action-button ${post.starredByMe ? 'is-starred' : ''}`} onClick={() => void togglePostStar(post)} disabled={feedActionBusy !== null} aria-pressed={post.starredByMe} aria-label={post.starredByMe ? 'Remove star' : 'Star post'}>
+                          <Star size={16} fill={post.starredByMe ? 'currentColor' : 'none'} /><span>{post.starCount || 'Star'}</span>
+                        </button>
+                        <button type="button" className="feed-action-button" onClick={() => void toggleFeedComments(post.id)} aria-expanded={openFeedComments === post.id}>
+                          <MessageSquare size={16} /><span>Comment</span>
+                        </button>
+                        <button type="button" className="feed-action-button" onClick={() => void quickSharePost(post)} disabled={feedActionBusy !== null}>
+                          <Repeat2 size={16} /><span>Quick Share</span>
+                        </button>
+                        <button type="button" className="feed-action-button feed-external-share" onClick={() => void sharePostLink(post)} aria-label="Share post link">
+                          <Rocket size={16} /><span>Share</span>
+                        </button>
+                      </div>
+                      {openFeedComments === post.id && (
+                        <div className="feed-comments">
+                          {(feedComments[post.id] ?? []).map((comment) => (
+                            <div className="feed-comment" key={comment.id}>
+                              <Avatar profile={comment.author} size="tiny" />
+                              <div><strong>{visibleName(comment.author)}</strong><p>{comment.content}</p><time>{relativeTime(comment.created_at)}</time></div>
+                            </div>
+                          ))}
+                          <form className="feed-comment-form" onSubmit={(event) => void addFeedComment(event, post.id)}>
+                            <input value={feedCommentText} onChange={(event) => setFeedCommentText(event.target.value)} maxLength={2000} placeholder="Write a comment…" aria-label="Write a comment" />
+                            <button type="submit" disabled={feedCommentBusy || !feedCommentText.trim()} aria-label="Send comment"><Send size={15} /></button>
+                          </form>
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="feed-empty"><Newspaper size={25} /><strong>Feed needs a signed-in account</strong><span>Switch from demo mode to post and see community updates.</span></div>
+            )}
+          </section>
         ) : (
           <div className="home-view">
             {tab === 'Home' && (
@@ -1614,9 +2048,10 @@ export default function App() {
           {([
             { name: 'Home' as const, Icon: MessageCircle },
             { name: 'Chats' as const, Icon: Users },
+            { name: 'Feed' as const, Icon: Newspaper },
             { name: 'Profile' as const, Icon: UserRound },
           ]).map(({ name, Icon }) => (
-            <button key={name} className={`nav-item ${tab === name ? 'active' : ''}`} onClick={() => { setTab(name); setSearch(''); setThreadSearch(''); scheduleProfileSearch('', 'top') }} aria-current={tab === name ? 'page' : undefined}>
+            <button key={name} className={`nav-item ${tab === name ? 'active' : ''}`} onClick={() => { setTab(name); setSearch(''); setThreadSearch(''); scheduleProfileSearch('', 'top'); if (name === 'Feed') void refreshFeed() }} aria-current={tab === name ? 'page' : undefined}>
               <span className="nav-icon-wrap"><Icon size={19} strokeWidth={tab === name ? 2.2 : 1.8} />{name === 'Chats' && threads.some((item) => item.messages.length > 0) && <i />}</span><span>{name}</span>
             </button>
           ))}
