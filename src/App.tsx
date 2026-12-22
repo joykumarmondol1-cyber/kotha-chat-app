@@ -449,55 +449,46 @@ export default function App() {
     return () => { void client.removeChannel(channel) }
   }, [realMode, profile?.id, loadSupabaseData])
 
-  const realtimeConversationIds = threads.map((thread) => thread.id).sort().join(',')
-
   useEffect(() => {
-    if (!realMode || !profile || !supabase || !realtimeConversationIds) return
+    if (!realMode || !profile || !supabase) return
     const client = supabase
-    const conversationIds = realtimeConversationIds.split(',')
     const channel = client.channel(`kotha-read-receipts-${profile.id}`)
 
-    conversationIds.forEach((conversationId) => {
-      channel.on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'conversation_members',
-          filter: `conversation_id=eq.${conversationId}`,
-        },
-        (payload) => {
-          const membership = payload.new as {
-            conversation_id?: string
-            user_id?: string
-            last_read_at?: string
+    channel.on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'conversation_members' },
+      (payload) => {
+        const membership = payload.new as {
+          conversation_id?: string
+          user_id?: string
+          last_read_at?: string
+        }
+        console.log('[Kotha read receipts] conversation_members UPDATE received:', membership)
+        const conversationId = membership.conversation_id
+        const memberId = membership.user_id
+        const readAt = membership.last_read_at
+        if (!conversationId || !memberId || !readAt) return
+
+        setThreads((current) => current.map((thread) => {
+          if (thread.id !== conversationId) return thread
+          if (memberId === profile.id) {
+            const unreadCount = thread.messages.filter((item) =>
+              item.sender_id !== profile.id && Date.parse(item.created_at) > Date.parse(readAt)).length
+            return { ...thread, own_read_at: readAt, unreadCount }
           }
-          console.log('Realtime conversation read receipt update', membership)
-          const conversationId = membership.conversation_id
-          const memberId = membership.user_id
-          const readAt = membership.last_read_at
-          if (!conversationId || !memberId || !readAt) return
+          return { ...thread, peer_read_at: readAt }
+        }))
+      },
+    )
 
-          setThreads((current) => current.map((thread) => {
-            if (thread.id !== conversationId) return thread
-            if (memberId === profile.id) {
-              const unreadCount = thread.messages.filter((item) =>
-                item.sender_id !== profile.id && Date.parse(item.created_at) > Date.parse(readAt)).length
-              return { ...thread, own_read_at: readAt, unreadCount }
-            }
-            return { ...thread, peer_read_at: readAt }
-          }))
-        },
-      )
-    })
-
-    channel.subscribe((status) => {
+    channel.subscribe((status, err) => {
+      console.log('[Kotha read receipts] Realtime channel status:', status, 'error:', err ?? null)
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
         setError('Realtime read receipts could not be established. Check your Supabase Realtime settings.')
       }
     })
     return () => { void client.removeChannel(channel) }
-  }, [realMode, profile?.id, realtimeConversationIds])
+  }, [realMode, profile?.id])
 
   useEffect(() => {
     if (!realMode || !activeThread || !profile || !supabase) return
@@ -538,7 +529,9 @@ export default function App() {
       item.sender_id !== profile.id && (!activeThread.own_read_at || item.created_at > activeThread.own_read_at))
     if (!hasUnreadIncoming) return
 
+    console.log('[Kotha read receipts] Marking active conversation read:', activeThread.id)
     void supabase.rpc('mark_conversation_read', { target_conversation_id: activeThread.id }).then(({ error: readError }) => {
+      console.log('[Kotha read receipts] mark_conversation_read result:', activeThread.id, readError ?? 'success')
       if (readError) {
         setErrorMessage(readError, 'Could not update your unread messages.')
         return
@@ -745,7 +738,9 @@ export default function App() {
       setThreads((current) => [...current, thread!])
     }
     if (realMode && supabase) {
+      console.log('[Kotha read receipts] Opening conversation and marking read:', thread.id)
       const { error: readError } = await supabase.rpc('mark_conversation_read', { target_conversation_id: thread.id })
+      console.log('[Kotha read receipts] open conversation read result:', thread.id, readError ?? 'success')
       if (readError) setErrorMessage(readError, 'Could not update your unread messages.')
       setThreads((current) => current.map((item) => item.id === thread!.id ? { ...item, unreadCount: 0 } : item))
     } else {
