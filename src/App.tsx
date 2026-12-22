@@ -140,13 +140,47 @@ function audioContextIsRunning(context: AudioContext) {
   return context.state === 'running'
 }
 
-function blobToDataUrl(blob: Blob): Promise<string> {
+function blobToDataUrl(blob: Blob, failureMessage = 'Could not read the voice recording.'): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error('Could not read the voice recording.'))
+    reader.onerror = () => reject(new Error(failureMessage))
     reader.readAsDataURL(blob)
   })
+}
+
+async function compressAvatarImage(file: File): Promise<Blob> {
+  const imageUrl = URL.createObjectURL(file)
+  try {
+    const image = new window.Image()
+    image.decoding = 'async'
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve()
+      image.onerror = () => reject(new Error('The selected avatar image could not be decoded.'))
+      image.src = imageUrl
+    })
+
+    const sourceWidth = image.naturalWidth
+    const sourceHeight = image.naturalHeight
+    if (!sourceWidth || !sourceHeight) throw new Error('The selected avatar image has no valid dimensions.')
+    const scale = Math.min(1, 1024 / sourceWidth, 1024 / sourceHeight)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(sourceWidth * scale))
+    canvas.height = Math.max(1, Math.round(sourceHeight * scale))
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Your browser could not prepare the avatar image.')
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    context.drawImage(image, 0, 0, canvas.width, canvas.height)
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob)
+        else reject(new Error('Your browser could not compress the avatar image.'))
+      }, 'image/jpeg', 0.85)
+    })
+  } finally {
+    URL.revokeObjectURL(imageUrl)
+  }
 }
 
 function audioFileExtension(mimeType: string) {
@@ -1649,28 +1683,38 @@ export default function App() {
       setError('Choose an image file for your avatar.')
       return
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setError('Choose an image under 2 MB.')
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Choose an image under 5 MB.')
       return
     }
-    if (realMode && supabase && authUserId.current) {
-      setBusy(true)
+    setBusy(true)
+    try {
+      let compressedImage: Blob
       try {
-        const path = `${authUserId.current}/avatar-${Date.now()}`
-        const { error: uploadError } = await supabase.storage.from('avatars').upload(path, file, { upsert: true, contentType: file.type })
-        if (uploadError) throw uploadError
-        const { data } = supabase.storage.from('avatars').getPublicUrl(path)
-        setAvatarUrl(data.publicUrl)
+        compressedImage = await compressAvatarImage(file)
       } catch (reason) {
-        setErrorMessage(reason, 'Avatar upload failed. Create the public avatars storage bucket first.')
-      } finally {
-        setBusy(false)
+        setErrorMessage(reason, 'Could not prepare the selected avatar image.')
+        return
       }
-    } else {
-      const reader = new FileReader()
-      reader.onload = () => setAvatarUrl(String(reader.result))
-      reader.onerror = () => setError('Could not read the selected avatar image.')
-      reader.readAsDataURL(file)
+      if (realMode && supabase && authUserId.current) {
+        try {
+          const path = `${authUserId.current}/avatar-${Date.now()}`
+          const { error: uploadError } = await supabase.storage.from('avatars').upload(path, compressedImage, { upsert: true, contentType: 'image/jpeg' })
+          if (uploadError) throw uploadError
+          const { data } = supabase.storage.from('avatars').getPublicUrl(path)
+          setAvatarUrl(data.publicUrl)
+        } catch (reason) {
+          setErrorMessage(reason, 'Avatar upload failed. Create the public avatars storage bucket first.')
+        }
+      } else {
+        try {
+          setAvatarUrl(await blobToDataUrl(compressedImage, 'Could not read the selected avatar image.'))
+        } catch (reason) {
+          setErrorMessage(reason, 'Could not read the selected avatar image.')
+        }
+      }
+    } finally {
+      setBusy(false)
     }
   }
 
