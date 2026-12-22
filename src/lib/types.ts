@@ -33,6 +33,7 @@ export interface Thread {
   peer: Profile
   messages: Message[]
   unreadCount?: number
+  peer_read_at?: string
 }
 
 export interface DemoData {

@@ -11,6 +11,7 @@ import { useVoiceCall } from './lib/useVoiceCall'
 import { MAX_VOICE_MESSAGE_SECONDS, useVoiceMessageRecorder, type VoiceMessagePreview } from './lib/useVoiceMessageRecorder'
 import { createUuid } from './lib/uuid'
 import { type DemoData, type Message, type Profile, type Thread } from './lib/types'
+import type { RealtimeChannel } from '@supabase/supabase-js'
 import ProfilePage from './components/ProfilePage'
 import { Avatar, Brand, Toggle } from './components/ui'
 
@@ -156,6 +157,9 @@ export default function App() {
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   const [startingPhoneCall, setStartingPhoneCall] = useState(false)
   const [sendingVoiceMessage, setSendingVoiceMessage] = useState(false)
+  const [peerTyping, setPeerTyping] = useState(false)
+  const typingChannel = useRef<RealtimeChannel | null>(null)
+  const typingStopTimer = useRef<number | null>(null)
   const imageInput = useRef<HTMLInputElement>(null)
   const avatarInput = useRef<HTMLInputElement>(null)
   const otpInput = useRef<HTMLInputElement>(null)
@@ -342,9 +346,11 @@ export default function App() {
         if (!peer) return []
         const threadMessages = ((messages ?? []) as Message[]).filter((item) => item.conversation_id === id)
         const ownMembership = (members ?? []).find((member) => member.conversation_id === id && member.user_id === userId)
+        const peerMembership = (members ?? []).find((member) => member.conversation_id === id && member.user_id !== userId)
         const lastReadAt = ownMembership?.last_read_at as string | undefined
+        const peerReadAt = peerMembership?.last_read_at as string | undefined
         const unreadCount = threadMessages.filter((item) => item.sender_id !== userId && (!lastReadAt || item.created_at > lastReadAt)).length
-        return [{ id, peer, messages: threadMessages, unreadCount }]
+        return [{ id, peer, messages: threadMessages, unreadCount, peer_read_at: peerReadAt }]
       })
       const signedThreads = await Promise.all(nextThreads.map(async (thread) => ({
         ...thread,
@@ -453,6 +459,28 @@ export default function App() {
       if (rpcError) setErrorMessage(rpcError, 'Could not mark temporary messages as viewed.')
     })
   }, [realMode, activeThreadId, activeThread?.messages, profile?.id])
+
+  useEffect(() => {
+    if (!realMode || !activeThread || !profile || !supabase) {
+      setPeerTyping(false)
+      return
+    }
+    const client = supabase
+    const channel = client.channel(`kotha-typing-${activeThread.id}`)
+      .on('broadcast', { event: 'typing' }, ({ payload }) => {
+        if (payload?.userId && payload.userId !== profile.id) {
+          setPeerTyping(Boolean(payload.typing))
+        }
+      })
+      .subscribe()
+    typingChannel.current = channel
+
+    return () => {
+      typingChannel.current = null
+      void client.removeChannel(channel)
+      setPeerTyping(false)
+    }
+  }, [realMode, activeThread?.id, profile?.id])
 
   async function sendOtp(event: FormEvent) {
     event.preventDefault()
@@ -673,6 +701,10 @@ export default function App() {
     if (!profile || !activeThread || (!content && !mediaFile)) return
     setError('')
     if (contentOverride === undefined) setMessageText('')
+    if (typingStopTimer.current) window.clearTimeout(typingStopTimer.current)
+    if (typingChannel.current && profile) {
+      void typingChannel.current.send({ type: 'broadcast', event: 'typing', payload: { userId: profile.id, typing: false } })
+    }
     let imageUrl: string | null = null
     let videoUrl: string | null = null
     let imagePath: string | null = null
@@ -902,6 +934,26 @@ export default function App() {
       event.preventDefault()
       void sendMessage(profile?.default_silent ?? false)
     }
+  }
+
+  function updateMessageText(value: string) {
+    setMessageText(value)
+    if (!profile || !typingChannel.current) return
+    void typingChannel.current.send({
+      type: 'broadcast',
+      event: 'typing',
+      payload: { userId: profile.id, typing: value.length > 0 },
+    })
+    if (typingStopTimer.current) window.clearTimeout(typingStopTimer.current)
+    typingStopTimer.current = window.setTimeout(() => {
+      if (typingChannel.current) {
+        void typingChannel.current.send({
+          type: 'broadcast',
+          event: 'typing',
+          payload: { userId: profile.id, typing: false },
+        })
+      }
+    }, 1800)
   }
 
   function startNewChat() {
@@ -1159,7 +1211,14 @@ export default function App() {
                 setChatSearchQuery('')
               }} aria-label="Back to chats"><ChevronLeft size={23} /></button>
               <Avatar profile={activeThread.peer} size="small" />
-              <div className="contact-heading"><strong>{visibleName(activeThread.peer)}</strong><span><i className="online-indicator" />{activeThread.peer.mood}</span></div>
+              <div className="contact-heading">
+                <strong>{visibleName(activeThread.peer)}</strong>
+                {peerTyping ? (
+                  <span className="typing-status"><i /><i /><i /> typing...</span>
+                ) : (
+                  <span><i className="online-indicator" />{activeThread.peer.mood}</span>
+                )}
+              </div>
               <button className="header-icon" aria-label="Voice call options" onClick={() => setShowCallOptions(true)}><Phone size={18} /></button>
               <div className="active-chat-menu-wrap" ref={activeChatMenuRef}>
                 <button
@@ -1245,7 +1304,16 @@ export default function App() {
                       {item.video_url && <button type="button" className="message-media-button video-message-button" aria-label="Play video full screen" onClick={() => { if (item.video_url) setFullscreenMedia({ kind: 'video', src: item.video_url }) }}><video className="message-video" src={item.video_url} muted preload="metadata" playsInline /><span className="video-play-overlay"><Play size={22} fill="currentColor" /></span></button>}
                       {item.audio_url && <audio className="message-audio" controls preload="metadata" src={item.audio_url} aria-label="Voice message" />}
                       {item.content && <p>{item.content}</p>}
-                      <span className="message-meta">{item.is_vanish && <span className="ephemeral-mark">◌ </span>}{item.is_silent && <BellOff size={10} />}{dateLabel(item.created_at)}{own && <Check size={11} />}</span>
+                      <span className="message-meta">
+                        {item.is_vanish && <span className="ephemeral-mark">◌ </span>}
+                        {item.is_silent && <BellOff size={10} />}
+                        {dateLabel(item.created_at)}
+                        {own && (
+                          activeThread.peer_read_at && activeThread.peer_read_at >= item.created_at
+                            ? <CheckCheck className="message-seen" size={12} />
+                            : <Check size={11} />
+                        )}
+                      </span>
                     </div>
                   </div>
                 )
@@ -1275,7 +1343,7 @@ export default function App() {
                   <span>{formatDuration(voicePreview.durationSeconds)}</span>
                 </div>
               ) : (
-                <input className="composer-input" value={messageText} onChange={(event) => setMessageText(event.target.value)} onKeyDown={handleMessageKey} placeholder="Write a message…" aria-label="Message" />
+                <input className="composer-input" value={messageText} onChange={(event) => updateMessageText(event.target.value)} onKeyDown={handleMessageKey} placeholder="Write a message…" aria-label="Message" />
               )}
               {!voicePreview && !isStartingVoice && !isRecordingVoice && (
                 <div className="reaction-picker-wrap" onBlur={(event) => {
