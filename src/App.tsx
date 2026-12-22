@@ -350,7 +350,7 @@ export default function App() {
         const lastReadAt = ownMembership?.last_read_at as string | undefined
         const peerReadAt = peerMembership?.last_read_at as string | undefined
         const unreadCount = threadMessages.filter((item) => item.sender_id !== userId && (!lastReadAt || item.created_at > lastReadAt)).length
-        return [{ id, peer, messages: threadMessages, unreadCount, peer_read_at: peerReadAt }]
+        return [{ id, peer, messages: threadMessages, unreadCount, peer_read_at: peerReadAt, own_read_at: lastReadAt }]
       })
       const signedThreads = await Promise.all(nextThreads.map(async (thread) => ({
         ...thread,
@@ -440,6 +440,9 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
         void loadSupabaseData(profile.id).catch((reason: unknown) => setErrorMessage(reason, 'Realtime refresh failed.'))
       })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversation_members' }, () => {
+        void loadSupabaseData(profile.id).catch((reason: unknown) => setErrorMessage(reason, 'Could not refresh message read status.'))
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
         void loadSupabaseData(profile.id).catch((reason: unknown) => setErrorMessage(reason, 'Could not refresh profiles.'))
       })
@@ -481,6 +484,24 @@ export default function App() {
       setPeerTyping(false)
     }
   }, [realMode, activeThread?.id, profile?.id])
+
+  useEffect(() => {
+    if (!realMode || !activeThread || !profile || !supabase) return
+    const hasUnreadIncoming = activeThread.messages.some((item) =>
+      item.sender_id !== profile.id && (!activeThread.own_read_at || item.created_at > activeThread.own_read_at))
+    if (!hasUnreadIncoming) return
+
+    void supabase.rpc('mark_conversation_read', { target_conversation_id: activeThread.id }).then(({ error: readError }) => {
+      if (readError) {
+        setErrorMessage(readError, 'Could not update your unread messages.')
+        return
+      }
+      const readAt = new Date().toISOString()
+      setThreads((current) => current.map((thread) => thread.id === activeThread.id
+        ? { ...thread, unreadCount: 0, own_read_at: readAt }
+        : thread))
+    })
+  }, [realMode, activeThread?.id, activeThread?.messages, activeThread?.own_read_at, profile?.id])
 
   async function sendOtp(event: FormEvent) {
     event.preventDefault()

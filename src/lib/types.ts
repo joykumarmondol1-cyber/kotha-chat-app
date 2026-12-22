@@ -34,6 +34,7 @@ export interface Thread {
   messages: Message[]
   unreadCount?: number
   peer_read_at?: string
+  own_read_at?: string
 }
 
 export interface DemoData {
