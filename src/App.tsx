@@ -3,7 +3,7 @@ import {
   Archive, ArrowLeft, ArrowUpRight, BellOff, Camera, Check, CheckCheck, CheckSquare,
   ChevronDown, ChevronLeft, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, MessageSquare, Mic, MicOff, Newspaper, Pause, Play,
   MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Repeat2, Rocket, Search, Send, Settings,
-  Shield, ShieldCheck, Sparkles, Star, ThumbsUp, User, UserRound, Users, Video, VideoOff, X,
+  Shield, ShieldCheck, Sparkles, Star, ThumbsUp, Trash2, User, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { createDemoThread, moodLabel, newDemoMessage, readDemoData, saveDemoData } from './lib/demo'
@@ -286,6 +286,10 @@ export default function App() {
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([])
   const [feedLoaded, setFeedLoaded] = useState(false)
   const [feedLoading, setFeedLoading] = useState(false)
+  const [viewedProfile, setViewedProfile] = useState<Profile | null>(null)
+  const [showProfileSettings, setShowProfileSettings] = useState(false)
+  const [profilePosts, setProfilePosts] = useState<FeedPost[]>([])
+  const [profilePostsLoading, setProfilePostsLoading] = useState(false)
   const [feedPostText, setFeedPostText] = useState('')
   const [feedImageFile, setFeedImageFile] = useState<File | null>(null)
   const [feedImagePreview, setFeedImagePreview] = useState<string | null>(null)
@@ -300,6 +304,8 @@ export default function App() {
   const typingStopTimer = useRef<number | null>(null)
   const imageInput = useRef<HTMLInputElement>(null)
   const feedImageInput = useRef<HTMLInputElement>(null)
+  const profilePostsRequest = useRef(0)
+  const profilePostsOwner = useRef<string | null>(null)
   const avatarInput = useRef<HTMLInputElement>(null)
   const otpInput = useRef<HTMLInputElement>(null)
   const chatMenuRef = useRef<HTMLDivElement>(null)
@@ -317,6 +323,7 @@ export default function App() {
   const longPressTriggered = useRef(false)
   const authUserId = useRef<string | null>(null)
   const realMode = Boolean(supabase && !demoMode)
+  const activeProfile = viewedProfile && viewedProfile.id !== profile?.id ? viewedProfile : profile
 
   const activeThread = threads.find((thread) => thread.id === activeThreadId) ?? null
   const visibleMessages = activeThread?.messages.filter((item) => {
@@ -491,6 +498,114 @@ export default function App() {
     }
   }, [profile?.id, realMode])
 
+  const refreshProfilePosts = useCallback(async (target: Profile | null) => {
+    const requestId = ++profilePostsRequest.current
+    if (!target || !supabase || !realMode) {
+      profilePostsOwner.current = null
+      setProfilePosts([])
+      setProfilePostsLoading(false)
+      return
+    }
+
+    const client = supabase
+    const pageSize = 500
+    if (profilePostsOwner.current !== target.id) {
+      profilePostsOwner.current = target.id
+      setProfilePosts([])
+    }
+    setProfilePostsLoading(true)
+    try {
+      const postRows: FeedPostRow[] = []
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error: postError } = await client
+          .from('posts')
+          .select('id,user_id,content,image_url,shares_count,shared_from_post_id,created_at')
+          .eq('user_id', target.id)
+          .order('created_at', { ascending: false })
+          .range(offset, offset + pageSize - 1)
+        if (postError) throw postError
+        const page = (data ?? []) as FeedPostRow[]
+        postRows.push(...page)
+        if (page.length < pageSize) break
+      }
+
+      if (!postRows.length) {
+        if (requestId === profilePostsRequest.current) setProfilePosts([])
+        return
+      }
+
+      const sourcePostIds = [...new Set(postRows.flatMap((post) => post.shared_from_post_id ? [post.shared_from_post_id] : []))]
+      const sourceRows: { id: string; user_id: string }[] = []
+      for (let offset = 0; offset < sourcePostIds.length; offset += pageSize) {
+        const { data, error: sourceError } = await client
+          .from('posts')
+          .select('id,user_id')
+          .in('id', sourcePostIds.slice(offset, offset + pageSize))
+        if (sourceError) throw sourceError
+        sourceRows.push(...(data ?? []) as { id: string; user_id: string }[])
+      }
+
+      const profileIds = [...new Set([
+        target.id,
+        ...sourceRows.map((post) => post.user_id),
+      ])]
+      const profileRows: Profile[] = []
+      for (let offset = 0; offset < profileIds.length; offset += pageSize) {
+        const { data, error: profilesError } = await client
+          .from('profiles')
+          .select('id,ghost_id,full_name,avatar_url,mood,hide_phone,default_silent,default_vanish')
+          .in('id', profileIds.slice(offset, offset + pageSize))
+        if (profilesError) throw profilesError
+        profileRows.push(...(data ?? []) as Profile[])
+      }
+      const profileMap = new Map(profileRows.map((item) => [item.id, item]))
+      const sourceAuthors = new Map(sourceRows.map((post) => [post.id, post.user_id]))
+
+      const starRows: { post_id: string; user_id: string }[] = []
+      const postIds = postRows.map((post) => post.id)
+      for (let offset = 0; offset < postIds.length; offset += pageSize) {
+        const { data, error: starsError } = await client
+          .from('post_stars')
+          .select('post_id,user_id')
+          .in('post_id', postIds.slice(offset, offset + pageSize))
+        if (starsError) throw starsError
+        starRows.push(...(data ?? []) as { post_id: string; user_id: string }[])
+      }
+      const starsByPost = new Map<string, { post_id: string; user_id: string }[]>()
+      starRows.forEach((star) => starsByPost.set(star.post_id, [...(starsByPost.get(star.post_id) ?? []), star]))
+
+      const mappedPosts = await Promise.all(postRows.map(async (post): Promise<FeedPost> => {
+        const author = profileMap.get(post.user_id)
+        if (!author) throw new Error('A profile post author could not be found.')
+        const sourceAuthorId = post.shared_from_post_id ? sourceAuthors.get(post.shared_from_post_id) : undefined
+        let imageSrc: string | null = null
+        if (post.image_url) {
+          if (/^https?:\/\//i.test(post.image_url)) {
+            imageSrc = post.image_url
+          } else {
+            const { data, error: imageError } = await client.storage.from('post-images').createSignedUrl(post.image_url, 3600)
+            if (imageError) throw imageError
+            imageSrc = data.signedUrl
+          }
+        }
+        const postStars = starsByPost.get(post.id) ?? []
+        return {
+          ...post,
+          author,
+          sharedFromAuthor: sourceAuthorId ? profileMap.get(sourceAuthorId) ?? null : null,
+          image_src: imageSrc,
+          starCount: postStars.length,
+          starredByMe: postStars.some((star) => star.user_id === profile?.id),
+        }
+      }))
+      if (requestId === profilePostsRequest.current) setProfilePosts(mappedPosts)
+    } catch (reason) {
+      if (requestId === profilePostsRequest.current) setErrorMessage(reason, 'Could not load this profile’s posts.')
+    } finally {
+      if (requestId === profilePostsRequest.current) setProfilePostsLoading(false)
+    }
+  }, [profile?.id, realMode])
+
   const loadFeedComments = useCallback(async (postId: string) => {
     if (!supabase) return
     const { data: commentData, error: commentsError } = await supabase
@@ -547,6 +662,31 @@ export default function App() {
       })
     return () => { void client.removeChannel(channel) }
   }, [realMode, profile?.id, openFeedComments, refreshFeed, loadFeedComments])
+
+  useEffect(() => {
+    if (tab !== 'Profile' || showProfileSettings) return
+    void refreshProfilePosts(activeProfile)
+  }, [tab, showProfileSettings, activeProfile?.id, refreshProfilePosts])
+
+  useEffect(() => {
+    if (!realMode || !activeProfile || tab !== 'Profile' || showProfileSettings || !supabase) return
+    const client = supabase
+    const channel = client.channel(`kotha-profile-posts-${activeProfile.id}`)
+    const refresh = () => {
+      void refreshProfilePosts(activeProfile)
+      if (openFeedComments) void loadFeedComments(openFeedComments)
+    }
+    channel
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'post_stars' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments' }, refresh)
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setError('Profile timeline realtime updates could not be established.')
+        }
+      })
+    return () => { void client.removeChannel(channel) }
+  }, [realMode, activeProfile?.id, tab, showProfileSettings, openFeedComments, refreshProfilePosts, loadFeedComments])
 
   useEffect(() => {
     if (!feedImagePreview) return
@@ -637,6 +777,9 @@ export default function App() {
       setFeedPosts((current) => current.map((item) => item.id === post.id
         ? { ...item, starredByMe: !post.starredByMe, starCount: Math.max(0, item.starCount + (post.starredByMe ? -1 : 1)) }
         : item))
+      setProfilePosts((current) => current.map((item) => item.id === post.id
+        ? { ...item, starredByMe: !post.starredByMe, starCount: Math.max(0, item.starCount + (post.starredByMe ? -1 : 1)) }
+        : item))
     } catch (reason) {
       setErrorMessage(reason, 'Could not update your star.')
     } finally {
@@ -653,6 +796,7 @@ export default function App() {
       if (shareError) throw shareError
       setNotice('Shared to your feed!')
       void refreshFeed()
+      if (tab === 'Profile') void refreshProfilePosts(activeProfile)
     } catch (reason) {
       setErrorMessage(reason, 'Could not share this post.')
     } finally {
@@ -705,6 +849,31 @@ export default function App() {
     } finally {
       setFeedCommentBusy(false)
     }
+  }
+
+  async function deleteProfilePost(post: FeedPost) {
+    if (!supabase || !profile || post.user_id !== profile.id || feedActionBusy) return
+    setFeedActionBusy(post.id)
+    setError('')
+    try {
+      const { error: deleteError } = await supabase.from('posts').delete().eq('id', post.id).eq('user_id', profile.id)
+      if (deleteError) throw deleteError
+      setProfilePosts((current) => current.filter((item) => item.id !== post.id))
+      setFeedPosts((current) => current.filter((item) => item.id !== post.id))
+      setNotice('Post deleted.')
+      void refreshFeed()
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not delete this post.')
+    } finally {
+      setFeedActionBusy(null)
+    }
+  }
+
+  function openUserProfile(target: Profile) {
+    setViewedProfile(target)
+    setShowProfileSettings(false)
+    setActiveThreadId(null)
+    setTab('Profile')
   }
 
   const reportCallError = useCallback((reason: unknown, fallback: string) => {
@@ -1600,6 +1769,8 @@ export default function App() {
     chatMenuTriggerRef.current?.focus()
     if (action === 'privacy' || action === 'settings') {
       setTab('Profile')
+      setViewedProfile(profile)
+      setShowProfileSettings(true)
       setNotice(action === 'privacy' ? 'Privacy and security options are in your Profile.' : 'Settings are in your Profile.')
       return
     }
@@ -1759,7 +1930,7 @@ export default function App() {
                 <div><Brand compact /><p className="header-greeting">A little more personal.</p></div>
                 <div className="header-actions">
                   <button className="header-icon" aria-label="Search" onClick={() => document.getElementById('search-people')?.focus()}><Search size={19} /></button>
-                  <button className="profile-shortcut" aria-label="Open profile" onClick={() => setTab('Profile')}><Avatar profile={profile} size="small" /></button>
+                  <button className="profile-shortcut" aria-label="Open profile" onClick={() => openUserProfile(profile)}><Avatar profile={profile} size="small" /></button>
                 </div>
               </div>
               <div className="top-search-wrap">
@@ -1881,12 +2052,79 @@ export default function App() {
             <p className="composer-footnote">{vanishMode ? 'Vanish mode is on · messages expire after 24 hours' : `Private, always. Only you and ${activeThread.peer.full_name.split(' ')[0]} can see this chat.`}</p>
           </section>
         ) : tab === 'Profile' ? (
-          <ProfilePage profile={profile} updateProfile={updateProfile} signOut={signOut} onEdit={() => {
-            setDisplayName(profile.full_name)
-            setGhostId(profile.ghost_id)
-            setAvatarUrl(profile.avatar_url)
-            setScreen('setup')
-          }} />
+          showProfileSettings ? (
+            <section className="profile-settings-screen">
+              <button type="button" className="profile-back-button" onClick={() => setShowProfileSettings(false)}><ArrowLeft size={15} />Back to timeline</button>
+              <ProfilePage profile={profile} updateProfile={updateProfile} signOut={signOut} onEdit={() => {
+                setDisplayName(profile.full_name)
+                setGhostId(profile.ghost_id)
+                setAvatarUrl(profile.avatar_url)
+                setScreen('setup')
+              }} />
+            </section>
+          ) : activeProfile ? (
+            <section className="profile-timeline-view" aria-label={`${activeProfile.full_name}'s profile`}>
+              <header className="profile-timeline-heading">
+                <Avatar profile={activeProfile} size="large" />
+                <div className="profile-timeline-identity">
+                  <h2>{activeProfile.full_name}</h2>
+                  <span>@{activeProfile.ghost_id}</span>
+                  <small>{profilePosts.length} {profilePosts.length === 1 ? 'post' : 'posts'}</small>
+                </div>
+                {activeProfile.id === profile.id && <button type="button" className="edit-profile" onClick={() => setShowProfileSettings(true)}>Edit profile</button>}
+              </header>
+              <div className="profile-timeline-title"><span className="section-kicker">TIMELINE</span><h3>Posts</h3></div>
+              {profilePostsLoading && !profilePosts.length && <div className="feed-empty"><span className="feed-loading-dot" />Loading posts…</div>}
+              {!profilePostsLoading && profilePosts.length === 0 && (
+                <div className="feed-empty"><Newspaper size={25} /><strong>No posts yet</strong><span>Posts and Quick Shares will appear here.</span></div>
+              )}
+              <div className="feed-post-list profile-post-list">
+                {profilePosts.map((post) => (
+                  <article className="feed-post" id={`profile-post-${post.id}`} key={post.id}>
+                    {post.sharedFromAuthor && <div className="feed-shared-label"><Repeat2 size={13} />Shared from {visibleName(post.sharedFromAuthor)}</div>}
+                    <header className="feed-post-header">
+                      <button type="button" className="feed-author-avatar-button" onClick={() => openUserProfile(post.author)} aria-label={`Open ${visibleName(post.author)}'s profile`}><Avatar profile={post.author} size="small" /></button>
+                      <div className="feed-post-author">
+                        <button type="button" className="feed-author-name-button" onClick={() => openUserProfile(post.author)}>{visibleName(post.author)}</button>
+                        <time dateTime={post.created_at}>{relativeTime(post.created_at)}</time>
+                      </div>
+                    </header>
+                    {post.content && <p className="feed-post-content">{post.content}</p>}
+                    {post.image_src && <button type="button" className="feed-post-image-button" onClick={() => setFullscreenMedia({ kind: 'image', src: post.image_src! })} aria-label="View post image full screen"><img className="feed-post-image" src={post.image_src} alt="Image attached to post" /></button>}
+                    <div className="feed-action-bar">
+                      <button type="button" className={`feed-action-button ${post.starredByMe ? 'is-starred' : ''}`} onClick={() => void togglePostStar(post)} disabled={feedActionBusy !== null} aria-pressed={post.starredByMe} aria-label={post.starredByMe ? 'Remove star' : 'Star post'}>
+                        <Star size={16} fill={post.starredByMe ? 'currentColor' : 'none'} /><span>{post.starCount || 'Star'}</span>
+                      </button>
+                      <button type="button" className="feed-action-button" onClick={() => void toggleFeedComments(post.id)} aria-expanded={openFeedComments === post.id}>
+                        <MessageSquare size={16} /><span>Comment</span>
+                      </button>
+                      <button type="button" className="feed-action-button" onClick={() => void quickSharePost(post)} disabled={feedActionBusy !== null}>
+                        <Repeat2 size={16} /><span>Quick Share</span>
+                      </button>
+                      <button type="button" className="feed-action-button feed-external-share" onClick={() => void sharePostLink(post)} aria-label="Share post link">
+                        <Rocket size={16} /><span>Share</span>
+                      </button>
+                      {post.user_id === profile.id && <button type="button" className="feed-action-button feed-delete-button" onClick={() => void deleteProfilePost(post)} disabled={feedActionBusy !== null} aria-label="Delete post"><Trash2 size={16} /><span>Delete</span></button>}
+                    </div>
+                    {openFeedComments === post.id && (
+                      <div className="feed-comments">
+                        {(feedComments[post.id] ?? []).map((comment) => (
+                          <div className="feed-comment" key={comment.id}>
+                            <Avatar profile={comment.author} size="tiny" />
+                            <div><strong>{visibleName(comment.author)}</strong><p>{comment.content}</p><time>{relativeTime(comment.created_at)}</time></div>
+                          </div>
+                        ))}
+                        <form className="feed-comment-form" onSubmit={(event) => void addFeedComment(event, post.id)}>
+                          <input value={feedCommentText} onChange={(event) => setFeedCommentText(event.target.value)} maxLength={2000} placeholder="Write a comment…" aria-label="Write a comment" />
+                          <button type="submit" disabled={feedCommentBusy || !feedCommentText.trim()} aria-label="Send comment"><Send size={15} /></button>
+                        </form>
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </section>
+          ) : null
         ) : tab === 'Feed' ? (
           <section className="feed-view" aria-label="News feed">
             {realMode ? (
@@ -1929,9 +2167,9 @@ export default function App() {
                     <article className="feed-post" id={`feed-post-${post.id}`} key={post.id}>
                       {post.sharedFromAuthor && <div className="feed-shared-label"><Repeat2 size={13} />Shared from {visibleName(post.sharedFromAuthor)}</div>}
                       <header className="feed-post-header">
-                        <Avatar profile={post.author} size="small" />
+                        <button type="button" className="feed-author-avatar-button" onClick={() => openUserProfile(post.author)} aria-label={`Open ${visibleName(post.author)}'s profile`}><Avatar profile={post.author} size="small" /></button>
                         <div className="feed-post-author">
-                          <strong>{visibleName(post.author)}</strong>
+                          <button type="button" className="feed-author-name-button" onClick={() => openUserProfile(post.author)}>{visibleName(post.author)}</button>
                           <time dateTime={post.created_at}>{relativeTime(post.created_at)}</time>
                         </div>
                       </header>
@@ -1985,7 +2223,7 @@ export default function App() {
                       <strong>{person.full_name.split(' ')[0]}</strong><small>{person.mood}</small>
                     </button>
                   ))}
-                  <button className="mood-person add-mood" onClick={() => setTab('Profile')}><span className="add-mood-avatar">+</span><strong>Your mood</strong><small>Set a status</small></button>
+                  <button className="mood-person add-mood" onClick={() => { setViewedProfile(profile); setShowProfileSettings(true); setTab('Profile') }}><span className="add-mood-avatar">+</span><strong>Your mood</strong><small>Set a status</small></button>
                 </div>
               </section>
             )}
@@ -2051,7 +2289,17 @@ export default function App() {
             { name: 'Feed' as const, Icon: Newspaper },
             { name: 'Profile' as const, Icon: UserRound },
           ]).map(({ name, Icon }) => (
-            <button key={name} className={`nav-item ${tab === name ? 'active' : ''}`} onClick={() => { setTab(name); setSearch(''); setThreadSearch(''); scheduleProfileSearch('', 'top'); if (name === 'Feed') void refreshFeed() }} aria-current={tab === name ? 'page' : undefined}>
+            <button key={name} className={`nav-item ${tab === name ? 'active' : ''}`} onClick={() => {
+              setTab(name)
+              setSearch('')
+              setThreadSearch('')
+              scheduleProfileSearch('', 'top')
+              if (name === 'Feed') void refreshFeed()
+              if (name === 'Profile') {
+                setViewedProfile(profile)
+                setShowProfileSettings(false)
+              }
+            }} aria-current={tab === name ? 'page' : undefined}>
               <span className="nav-icon-wrap"><Icon size={19} strokeWidth={tab === name ? 2.2 : 1.8} />{name === 'Chats' && threads.some((item) => item.messages.length > 0) && <i />}</span><span>{name}</span>
             </button>
           ))}

@@ -342,6 +342,24 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .composer-footnote { margin: 0; padding: 0 12px 9px; color: #a4a5b1; background: #fff; font-size: 7px; text-align: center; }
 
 .profile-view { flex: 1; overflow-y: auto; padding: 21px 22px 20px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #e5e5ee transparent; }
+.profile-settings-screen { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
+.profile-back-button { display: inline-flex; min-height: 34px; flex: 0 0 34px; align-items: center; gap: 6px; align-self: flex-start; margin: 10px 0 0 18px; padding: 0 9px; border: 1px solid #efeff4; border-radius: 9px; color: #77788c; background: #fff; font-size: 9px; cursor: pointer; }
+.profile-timeline-view { min-height: 0; flex: 1; overflow-y: auto; padding: 17px 15px 20px; background: #f8f8fc; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #e5e5ee transparent; }
+.profile-timeline-heading { display: flex; align-items: center; gap: 11px; padding: 15px 13px; border: 1px solid #efeff5; border-radius: 16px; background: #fff; box-shadow: 0 3px 12px #29294f08; }
+.profile-timeline-identity { min-width: 0; flex: 1; }
+.profile-timeline-identity h2 { overflow: hidden; margin: 0; color: #36374d; font-family: Manrope, sans-serif; font-size: 15px; font-weight: 750; letter-spacing: -.04em; text-overflow: ellipsis; white-space: nowrap; }
+.profile-timeline-identity > span { display: block; margin-top: 3px; color: var(--purple); font-size: 9px; font-weight: 600; }
+.profile-timeline-identity > small { display: block; margin-top: 6px; color: #9697a5; font-size: 8px; }
+.profile-timeline-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 19px 2px 9px; }
+.profile-timeline-title h3 { margin: 3px 0 0; color: #3d3e53; font-family: Manrope, sans-serif; font-size: 15px; font-weight: 750; letter-spacing: -.04em; }
+.profile-post-list { margin-top: 0; }
+.profile-post-list .feed-action-bar { flex-wrap: wrap; }
+.profile-post-list .feed-action-button { padding-right: 4px; padding-left: 4px; }
+.feed-author-avatar-button { display: grid; flex: 0 0 auto; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
+.feed-author-name-button { display: block; max-width: 100%; overflow: hidden; padding: 0; border: 0; color: #393a50; background: transparent; font-size: 10px; font-weight: 700; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.feed-author-name-button:hover { color: var(--purple); }
+.feed-delete-button { color: #b95865; }
+.feed-delete-button:hover { color: #a63c4b; background: #fff4f5; }
 .profile-page-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
 .profile-page-heading h2 { margin-top: 4px; font-size: 21px; }
 .profile-identity { display: flex; align-items: center; gap: 12px; padding: 15px 13px; border: 1px solid #f0f0f5; border-radius: 15px; background: #fff; box-shadow: 0 4px 15px #29294f05; }
