@@ -779,6 +779,12 @@ export default function App() {
     }))
   }, [realMode])
 
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 3000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
   const refreshProfilePosts = useCallback(async (target: Profile | null) => {
     const requestId = ++profilePostsRequest.current
     if (!target || !supabase || !realMode) {
