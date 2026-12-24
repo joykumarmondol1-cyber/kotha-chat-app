@@ -3,7 +3,7 @@ import {
   Archive, ArrowLeft, ArrowUpRight, Bell, BellOff, Camera, Check, CheckCheck, CheckSquare,
   ChevronDown, ChevronLeft, Ghost, Home as HomeIcon, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, MessageSquare, Mic, MicOff, Newspaper, Pause, Play,
   MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Repeat2, Rocket, Search, Send, Settings,
-  Shield, ShieldCheck, Sparkles, Star, ThumbsUp, Trash2, User, UserRound, Users, Video, VideoOff, Volume2, X,
+  Eye, EyeOff, Shield, ShieldCheck, Sparkles, Star, ThumbsUp, Trash2, User, UserRound, Users, Video, VideoOff, Volume2, X,
 } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { createDemoThread, moodLabel, newDemoMessage, readDemoData, saveDemoData } from './lib/demo'
@@ -318,6 +318,24 @@ export default function App() {
   const [phone, setPhone] = useState('')
   const [otp, setOtp] = useState('')
   const [pendingPhone, setPendingPhone] = useState('')
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login')
+  const [loginMode, setLoginMode] = useState<'email' | 'phone'>('email')
+  const [loginEmail, setLoginEmail] = useState('')
+  const [loginPassword, setLoginPassword] = useState('')
+  const [showLoginPassword, setShowLoginPassword] = useState(false)
+  const [signupFirstName, setSignupFirstName] = useState('')
+  const [signupLastName, setSignupLastName] = useState('')
+  const [signupEmail, setSignupEmail] = useState('')
+  const [signupPassword, setSignupPassword] = useState('')
+  const [signupConfirmPassword, setSignupConfirmPassword] = useState('')
+  const [signupGender, setSignupGender] = useState<'Male' | 'Female' | 'Other' | ''>('')
+  const [signupIsAdult, setSignupIsAdult] = useState<boolean | null>(null)
+  const [showSignupPassword, setShowSignupPassword] = useState(false)
+  const [showSignupConfirmPassword, setShowSignupConfirmPassword] = useState(false)
+  const [emailCode, setEmailCode] = useState('')
+  const [emailCodeSent, setEmailCodeSent] = useState(false)
+  const [emailVerified, setEmailVerified] = useState(false)
+  const [resendSeconds, setResendSeconds] = useState(0)
   const [displayName, setDisplayName] = useState(seedDemo.currentProfile?.full_name ?? '')
   const [ghostId, setGhostId] = useState(seedDemo.currentProfile?.ghost_id ?? '')
   const [avatarUrl, setAvatarUrl] = useState<string | null>(seedDemo.currentProfile?.avatar_url ?? null)
@@ -1642,6 +1660,207 @@ export default function App() {
     })
   }, [realMode, activeThread?.id, activeThread?.messages, activeThread?.own_read_at, profile?.id])
 
+  useEffect(() => {
+    if (resendSeconds <= 0) return
+    const timer = window.setInterval(() => setResendSeconds((value) => Math.max(0, value - 1)), 1000)
+    return () => window.clearInterval(timer)
+  }, [resendSeconds])
+
+  async function emailLogin(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    if (!loginEmail.trim() || !loginPassword) {
+      setError('Enter your email and password.')
+      return
+    }
+    if (!realMode) {
+      const nextDemoProfile = profile?.is_demo ? profile : {
+        ...blankProfile('demo-me', ''),
+        full_name: 'Kotha Guest',
+        ghost_id: 'kotha_guest',
+        is_demo: true,
+      }
+      setProfile(nextDemoProfile)
+      setDisplayName(nextDemoProfile.full_name)
+      setGhostId(nextDemoProfile.ghost_id)
+      setScreen('app')
+      setNotice('Signed in with the demo account.')
+      return
+    }
+    if (!supabase) return
+    setBusy(true)
+    try {
+      const { data, error: loginError } = await supabase.auth.signInWithPassword({
+        email: loginEmail.trim(),
+        password: loginPassword,
+      })
+      if (loginError) throw loginError
+      if (!data.user) throw new Error('Sign-in did not return an account.')
+      authUserId.current = data.user.id
+      await loadSupabaseData(data.user.id)
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not sign in with email.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function sendEmailCode() {
+    setError('')
+    setNotice('')
+    if (!signupFirstName.trim() || !signupLastName.trim() || !phone.trim() || !signupEmail.trim()
+      || !signupPassword || !signupConfirmPassword || !signupGender || signupIsAdult === null) {
+      setError('Complete every sign-up field and choose an age option.')
+      return
+    }
+    if (signupPassword.length < 6) {
+      setError('Password must be at least 6 characters.')
+      return
+    }
+    if (signupPassword !== signupConfirmPassword) {
+      setError('Passwords do not match.')
+      return
+    }
+    const phoneDigits = phone.replace(/\D/g, '')
+    if (!countryConfig[country].digits.includes(phoneDigits.length)) {
+      setError(country === 'IN' ? 'Enter a valid 10-digit Indian phone number.' : 'Enter a valid 10–11 digit Bangladesh phone number.')
+      return
+    }
+    if (!realMode) {
+      setEmailCodeSent(true)
+      setNotice('Demo email code: 123456')
+      return
+    }
+    if (!supabase) return
+    setBusy(true)
+    try {
+      const fullPhone = `${countryConfig[country].prefix}${phoneDigits}`
+      const { error: signUpError } = await supabase.auth.signUp({
+        email: signupEmail.trim(),
+        password: signupPassword,
+        options: {
+          data: {
+            first_name: signupFirstName.trim(),
+            last_name: signupLastName.trim(),
+            phone: fullPhone,
+            gender: signupGender,
+            is_adult: signupIsAdult,
+          },
+        },
+      })
+      if (signUpError) throw signUpError
+      setEmailCodeSent(true)
+      setResendSeconds(60)
+      setNotice('A 6-digit verification code was sent to your email.')
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not send the email verification code.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendEmailCode() {
+    if (!supabase || resendSeconds > 0) return
+    setBusy(true)
+    setError('')
+    try {
+      const { error: resendError } = await supabase.auth.resend({ email: signupEmail.trim(), type: 'signup' })
+      if (resendError) throw resendError
+      setResendSeconds(60)
+      setNotice('A new verification code was sent to your email.')
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not resend the email verification code.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function verifyEmailCode(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    if (!/^\d{6}$/.test(emailCode)) {
+      setError('Enter the 6-digit email verification code.')
+      return
+    }
+    if (!emailCodeSent) {
+      setError('Send the verification code first.')
+      return
+    }
+    if (!realMode) {
+      if (emailCode !== '123456') {
+        setError('Use the demo email code 123456.')
+        return
+      }
+      setEmailVerified(true)
+      const fullPhone = `${countryConfig[country].prefix}${phone.replace(/\D/g, '')}`
+      const next = {
+        ...blankProfile('demo-me', fullPhone),
+        full_name: `${signupFirstName.trim()} ${signupLastName.trim()}`.trim(),
+        ghost_id: `${signupFirstName.trim()}_${signupLastName.trim()}`.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 24) || `kotha_${Math.random().toString(36).slice(2, 8)}`,
+        is_demo: true,
+      }
+      setProfile(next)
+      setDisplayName(next.full_name)
+      setGhostId(next.ghost_id)
+      setNotice('')
+      setScreen('app')
+      return
+    }
+    if (!supabase) return
+    setBusy(true)
+    try {
+      const { data, error: verifyError } = await supabase.auth.verifyOtp({
+        email: signupEmail.trim(),
+        token: emailCode,
+        type: 'email',
+      })
+      if (verifyError) throw verifyError
+      if (!data.user) throw new Error('Email verification did not return an account.')
+      const fullPhone = `${countryConfig[country].prefix}${phone.replace(/\D/g, '')}`
+      const normalizedFirst = signupFirstName.trim().toLowerCase().replace(/[^a-z0-9]/gi, '')
+      const normalizedLast = signupLastName.trim().toLowerCase().replace(/[^a-z0-9]/gi, '')
+      const baseGhost = `${normalizedFirst}_${normalizedLast}`.replace(/[^a-z0-9_]/g, '').slice(0, 18) || `kotha_${data.user.id.slice(0, 6)}`
+      const ghostIdValue = `${baseGhost}_${data.user.id.replace(/-/g, '').slice(0, 5)}`.slice(0, 24)
+      const profilePayload = {
+        id: data.user.id,
+        phone: fullPhone,
+        ghost_id: ghostIdValue,
+        full_name: `${signupFirstName.trim()} ${signupLastName.trim()}`.trim(),
+        avatar_url: null,
+        mood: 'Free now',
+        hide_phone: true,
+        default_silent: false,
+        default_vanish: false,
+        email: signupEmail.trim(),
+        first_name: signupFirstName.trim(),
+        last_name: signupLastName.trim(),
+        gender: signupGender,
+        is_adult: signupIsAdult,
+      }
+      const { error: profileError } = await supabase.from('profiles').upsert(profilePayload)
+      if (profileError) throw profileError
+      await supabase.auth.updateUser({
+        data: {
+          first_name: signupFirstName.trim(),
+          last_name: signupLastName.trim(),
+          phone: fullPhone,
+          gender: signupGender,
+          is_adult: signupIsAdult,
+        },
+      })
+      setEmailVerified(true)
+      authUserId.current = data.user.id
+      await loadSupabaseData(data.user.id)
+      setNotice('')
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not verify the email code.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function sendOtp(event: FormEvent) {
     event.preventDefault()
     setError('')
@@ -1653,6 +1872,7 @@ export default function App() {
     }
     const fullPhone = `${countryConfig[country].prefix}${digits}`
     setPendingPhone(fullPhone)
+    setResendSeconds(60)
     if (!realMode) {
       setScreen('otp')
       setOtp('123456')
@@ -1668,6 +1888,22 @@ export default function App() {
       setNotice('We sent a 6-digit code by SMS.')
     } catch (reason) {
       setErrorMessage(reason, 'Could not send your verification code.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendPhoneOtp() {
+    if (resendSeconds > 0 || !pendingPhone || !supabase) return
+    setBusy(true)
+    setError('')
+    try {
+      const { error: authError } = await supabase.auth.signInWithOtp({ phone: pendingPhone })
+      if (authError) throw authError
+      setResendSeconds(60)
+      setNotice('A new 6-digit SMS code was sent.')
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not resend the SMS code.')
     } finally {
       setBusy(false)
     }
@@ -2316,39 +2552,82 @@ export default function App() {
 
   if (screen === 'login') {
     return (
-      <main className="auth-page flex">
-        <div className="auth-card">
+      <main className="auth-page">
+        <div className="auth-card auth-glow-card">
           <div className="auth-brand"><Brand /></div>
-          <div className="auth-intro"><h1>Simple, fast,<br /><span>private chat.</span></h1><p>A little more personal. A lot more private.</p></div>
-          <form onSubmit={sendOtp}>
-            <label className="field-label" htmlFor="phone">Your phone number</label>
-            <div className="phone-field">
-              <label className="country-select" htmlFor="country">
-                <span>{countryConfig[country].flag}</span>
-                <select id="country" value={country} onChange={(event) => setCountry(event.target.value as Country)} aria-label="Country code">
-                  <option value="IN">India +91</option><option value="BD">Bangladesh +880</option>
-                </select>
-                <ChevronDown size={15} />
-              </label>
-              <span className="phone-prefix">{countryConfig[country].prefix}</span>
-              <input id="phone" className="phone-input" type="tel" inputMode="numeric" autoComplete="tel-national" placeholder={country === 'IN' ? '98765 43210' : '1712 345678'} value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d\s-]/g, ''))} />
-            </div>
-            <button className="button-primary auth-submit" disabled={busy}>{busy ? 'Sending code…' : 'Send OTP'}<ArrowUpRight size={17} /></button>
-          </form>
-          {error && <p className="form-error" role="alert">{error}</p>}
-          {notice && <p className="form-notice">{notice}</p>}
-          <div className="auth-security"><ShieldCheck size={16} /><span>Your phone number stays yours. Always.</span></div>
-          <div className="demo-setting">
-            <span className="demo-symbol"><Sparkles size={16} /></span>
-            <span><strong>Try the demo</strong><small>{isSupabaseConfigured ? 'Explore without SMS or setup' : 'Supabase is not set up yet'}</small></span>
-            {isSupabaseConfigured && <Toggle checked={demoMode} onChange={() => useDemoMode(!demoMode)} label="Demo mode" />}
+          <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
+            <button type="button" className={authMode === 'login' ? 'active' : ''} role="tab" aria-selected={authMode === 'login'} onClick={() => { setAuthMode('login'); setError(''); setNotice('') }}>Log In</button>
+            <button type="button" className={authMode === 'signup' ? 'active' : ''} role="tab" aria-selected={authMode === 'signup'} onClick={() => { setAuthMode('signup'); setError(''); setNotice('') }}>Sign Up</button>
           </div>
-          <button type="button" className="text-button demo-launch" onClick={() => { setDemoMode(true); setScreen('otp'); setOtp('123456'); setPendingPhone(''); setNotice('Demo code: 123456'); setError('') }}>
-            Continue with demo <ArrowUpRight size={14} />
-          </button>
+          {authMode === 'signup' ? (
+            <>
+              <div className="auth-intro auth-intro-centered"><h1>Create your<br /><span>Kotha account.</span></h1></div>
+              <form className="kotha-auth-form" onSubmit={verifyEmailCode}>
+                <div className="auth-name-grid">
+                  <div><label className="field-label" htmlFor="signup-first-name">First Name</label><input id="signup-first-name" className="form-input" required value={signupFirstName} onChange={(event) => setSignupFirstName(event.target.value)} placeholder="First name" /></div>
+                  <div><label className="field-label" htmlFor="signup-last-name">Last Name</label><input id="signup-last-name" className="form-input" required value={signupLastName} onChange={(event) => setSignupLastName(event.target.value)} placeholder="Last name" /></div>
+                </div>
+                <label className="field-label" htmlFor="signup-phone">Phone Number</label>
+                <div className="phone-field">
+                  <label className="country-select" htmlFor="signup-country"><span>{countryConfig[country].flag}</span><select id="signup-country" value={country} onChange={(event) => setCountry(event.target.value as Country)} aria-label="Country code"><option value="IN">India +91</option><option value="BD">Bangladesh +880</option></select><ChevronDown size={15} /></label>
+                  <span className="phone-prefix">{countryConfig[country].prefix}</span>
+                  <input id="signup-phone" className="phone-input" type="tel" required inputMode="numeric" autoComplete="tel-national" placeholder={country === 'IN' ? '98765 43210' : '1712 345678'} value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d\s-]/g, ''))} />
+                </div>
+                <label className="field-label" htmlFor="signup-email">Email</label>
+                <div className="email-code-row">
+                  <input id="signup-email" className="form-input" type="email" required autoComplete="email" placeholder="you@example.com" value={signupEmail} onChange={(event) => { setSignupEmail(event.target.value); setEmailVerified(false); setEmailCodeSent(false) }} />
+                  <button type="button" className="send-code-button" onClick={() => void sendEmailCode()} disabled={busy}>{busy ? 'Sending…' : 'Send Code'}</button>
+                </div>
+                <label className="field-label" htmlFor="email-code">Verify Code / OTP</label>
+                <input id="email-code" className="otp-input email-code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required={emailCodeSent} placeholder="6-digit code" value={emailCode} onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, '').slice(0, 6))} />
+                {emailCodeSent && <button type="button" className="text-button resend-inline" onClick={() => void resendEmailCode()} disabled={busy || resendSeconds > 0}>{resendSeconds > 0 ? `Resend in ${resendSeconds}s` : 'Resend code'}</button>}
+                <label className="field-label" htmlFor="signup-password">Password</label>
+                <div className="password-field"><input id="signup-password" className="form-input" type={showSignupPassword ? 'text' : 'password'} required minLength={6} autoComplete="new-password" value={signupPassword} onChange={(event) => setSignupPassword(event.target.value)} placeholder="Minimum 6 characters" /><button type="button" aria-label={showSignupPassword ? 'Hide password' : 'Show password'} onClick={() => setShowSignupPassword((value) => !value)}>{showSignupPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>
+                <label className="field-label" htmlFor="signup-confirm-password">Confirm Password</label>
+                <div className="password-field"><input id="signup-confirm-password" className="form-input" type={showSignupConfirmPassword ? 'text' : 'password'} required minLength={6} autoComplete="new-password" value={signupConfirmPassword} onChange={(event) => setSignupConfirmPassword(event.target.value)} placeholder="Repeat password" /><button type="button" aria-label={showSignupConfirmPassword ? 'Hide password' : 'Show password'} onClick={() => setShowSignupConfirmPassword((value) => !value)}>{showSignupConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>
+                <label className="field-label" htmlFor="signup-gender">Gender</label>
+                <select id="signup-gender" className="form-input auth-select" required value={signupGender} onChange={(event) => setSignupGender(event.target.value as 'Male' | 'Female' | 'Other')}><option value="" disabled>Select gender</option><option value="Male">Male</option><option value="Female">Female</option><option value="Other">Other</option></select>
+                <div className="age-confirmation" role="group" aria-label="Age confirmation">
+                  <label><input type="checkbox" checked={signupIsAdult === true} onChange={() => setSignupIsAdult((value) => value === true ? null : true)} /><span>I am 18 years or older</span></label>
+                  <label><input type="checkbox" checked={signupIsAdult === false} onChange={() => setSignupIsAdult((value) => value === false ? null : false)} /><span>I am under 18</span></label>
+                </div>
+                {error && <p className="form-error" role="alert">{error}</p>}
+                {notice && <p className="form-notice">{notice}</p>}
+                <button className="button-primary auth-submit" disabled={busy || !emailCodeSent}>{busy ? 'Verifying…' : 'Verify Email & Create Account'}<ArrowUpRight size={17} /></button>
+              </form>
+            </>
+          ) : (
+            <>
+              <div className="auth-intro auth-intro-centered"><h1>Welcome back to<br /><span>Kotha.</span></h1></div>
+              <div className="login-mode-toggle" role="tablist" aria-label="Log in method">
+                <button type="button" className={loginMode === 'email' ? 'active' : ''} role="tab" aria-selected={loginMode === 'email'} onClick={() => { setLoginMode('email'); setError(''); setNotice('') }}>Email</button>
+                <button type="button" className={loginMode === 'phone' ? 'active' : ''} role="tab" aria-selected={loginMode === 'phone'} onClick={() => { setLoginMode('phone'); setError(''); setNotice('') }}>Phone Number</button>
+              </div>
+              {loginMode === 'email' ? (
+                <form className="kotha-auth-form" onSubmit={emailLogin}>
+                  <label className="field-label" htmlFor="login-email">Email</label>
+                  <input id="login-email" className="form-input" type="email" required autoComplete="email" placeholder="you@example.com" value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} />
+                  <label className="field-label" htmlFor="login-password">Password</label>
+                  <div className="password-field"><input id="login-password" className="form-input" type={showLoginPassword ? 'text' : 'password'} required autoComplete="current-password" placeholder="Your password" value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} /><button type="button" aria-label={showLoginPassword ? 'Hide password' : 'Show password'} onClick={() => setShowLoginPassword((value) => !value)}>{showLoginPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>
+                  {error && <p className="form-error" role="alert">{error}</p>}
+                  {notice && <p className="form-notice">{notice}</p>}
+                  <button className="button-primary auth-submit" disabled={busy}>{busy ? 'Signing in…' : 'Log In'}<ArrowUpRight size={17} /></button>
+                </form>
+              ) : (
+                <form className="kotha-auth-form" onSubmit={sendOtp}>
+                  <label className="field-label" htmlFor="login-phone">Phone Number</label>
+                  <div className="phone-field"><label className="country-select" htmlFor="login-country"><span>{countryConfig[country].flag}</span><select id="login-country" value={country} onChange={(event) => setCountry(event.target.value as Country)} aria-label="Country code"><option value="IN">India +91</option><option value="BD">Bangladesh +880</option></select><ChevronDown size={15} /></label><span className="phone-prefix">{countryConfig[country].prefix}</span><input id="login-phone" className="phone-input" type="tel" required inputMode="numeric" autoComplete="tel-national" placeholder={country === 'IN' ? '98765 43210' : '1712 345678'} value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d\s-]/g, ''))} /></div>
+                  {error && <p className="form-error" role="alert">{error}</p>}
+                  {notice && <p className="form-notice">{notice}</p>}
+                  <button className="button-primary auth-submit" disabled={busy}>{busy ? 'Sending OTP…' : 'Send OTP'}<ArrowUpRight size={17} /></button>
+                </form>
+              )}
+            </>
+          )}
+          <div className="auth-security"><ShieldCheck size={16} /><span>Your account stays yours. Always.</span></div>
+          <div className="demo-setting"><span className="demo-symbol"><Sparkles size={16} /></span><span><strong>Try the demo</strong><small>{isSupabaseConfigured ? 'Explore without external verification' : 'Supabase is not set up yet'}</small></span>{isSupabaseConfigured && <Toggle checked={demoMode} onChange={() => useDemoMode(!demoMode)} label="Demo mode" />}</div>
           <p className="legal-copy">By continuing, you agree to keep things kind and private.</p>
         </div>
-        <div className="auth-footer"><LockKeyhole size={13} /> Your privacy, always in your hands</div>
       </main>
     )
   }
@@ -2368,7 +2647,8 @@ export default function App() {
           {error && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="form-notice">{notice}</p>}
           {demoMode && <p className="demo-hint"><Sparkles size={14} /> Use <strong>123456</strong> for this demo</p>}
-          <button type="button" className="text-button" onClick={() => { setScreen('login'); setOtp(''); setNotice('') }}>Use a different number</button>
+          <button type="button" className="text-button" onClick={() => void resendPhoneOtp()} disabled={busy || resendSeconds > 0}>{resendSeconds > 0 ? `Resend in ${resendSeconds}s` : 'Resend OTP'}</button>
+          <button type="button" className="text-button" onClick={() => { setScreen('login'); setOtp(''); setNotice(''); setResendSeconds(0) }}>Use a different number</button>
         </div>
         <div className="auth-footer"><LockKeyhole size={13} /> Your privacy, always in your hands</div>
       </main>

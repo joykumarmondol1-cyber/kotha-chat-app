@@ -4,6 +4,11 @@ export type Mood = (typeof MOODS)[number]
 export interface Profile {
   id: string
   phone?: string | null
+  email?: string | null
+  first_name?: string | null
+  last_name?: string | null
+  gender?: 'Male' | 'Female' | 'Other' | null
+  is_adult?: boolean | null
   ghost_id: string
   full_name: string
   avatar_url: string | null
