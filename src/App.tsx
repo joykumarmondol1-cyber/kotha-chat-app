@@ -334,7 +334,9 @@ export default function App() {
   const [showSignupConfirmPassword, setShowSignupConfirmPassword] = useState(false)
   const [emailCode, setEmailCode] = useState('')
   const [emailCodeSent, setEmailCodeSent] = useState(false)
-  const [_emailVerified, setEmailVerified] = useState(false)
+  const [emailVerified, setEmailVerified] = useState(false)
+  const [signupEmailError, setSignupEmailError] = useState('')
+  const [signupEmailNotice, setSignupEmailNotice] = useState('')
   const [resendSeconds, setResendSeconds] = useState(0)
   const [displayName, setDisplayName] = useState(seedDemo.currentProfile?.full_name ?? '')
   const [ghostId, setGhostId] = useState(seedDemo.currentProfile?.ghost_id ?? '')
@@ -1664,7 +1666,7 @@ export default function App() {
     if (resendSeconds <= 0) return
     const timer = window.setInterval(() => setResendSeconds((value) => Math.max(0, value - 1)), 1000)
     return () => window.clearInterval(timer)
-  }, [resendSeconds])
+  }, [resendSeconds > 0])
 
   async function emailLogin(event: FormEvent) {
     event.preventDefault()
@@ -1707,10 +1709,83 @@ export default function App() {
   }
 
   async function sendEmailCode() {
+    const email = signupEmail.trim()
+    setSignupEmailError('')
+    setSignupEmailNotice('')
     setError('')
     setNotice('')
-    if (!signupFirstName.trim() || !signupLastName.trim() || !phone.trim() || !signupEmail.trim()
-      || !signupPassword || !signupConfirmPassword || !signupGender || signupIsAdult === null) {
+    if (!email) {
+      setSignupEmailError('Enter your email address.')
+      return
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setSignupEmailError('Enter a valid email address.')
+      return
+    }
+    if (resendSeconds > 0 || busy) return
+    if (!realMode) {
+      setEmailCodeSent(true)
+      setEmailVerified(false)
+      setEmailCode('')
+      setResendSeconds(60)
+      setSignupEmailNotice('Verification code sent to your email (demo code: 123456).')
+      return
+    }
+    if (!supabase) {
+      setSignupEmailError('Email verification is unavailable because Supabase is not configured.')
+      return
+    }
+    setBusy(true)
+    try {
+      const { error: otpError } = await supabase.auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: true },
+      })
+      if (otpError) throw otpError
+      setEmailCodeSent(true)
+      setEmailVerified(false)
+      setEmailCode('')
+      setResendSeconds(60)
+      setSignupEmailNotice('Verification code sent to your email.')
+    } catch (reason) {
+      setSignupEmailError(getErrorMessage(reason, 'Could not send the email verification code.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendEmailCode() {
+    if (!signupEmail.trim() || resendSeconds > 0 || busy) return
+    setBusy(true)
+    setError('')
+    setSignupEmailError('')
+    setSignupEmailNotice('')
+    try {
+      if (!realMode) {
+        setResendSeconds(60)
+        setSignupEmailNotice('Verification code sent to your email (demo code: 123456).')
+        return
+      }
+      if (!supabase) throw new Error('Email verification is unavailable because Supabase is not configured.')
+      const { error: otpError } = await supabase.auth.signInWithOtp({
+        email: signupEmail.trim(),
+        options: { shouldCreateUser: true },
+      })
+      if (otpError) throw otpError
+      setResendSeconds(60)
+      setSignupEmailNotice('Verification code sent to your email.')
+    } catch (reason) {
+      setSignupEmailError(getErrorMessage(reason, 'Could not resend the email verification code.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function verifyEmailCode(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    if (!signupFirstName.trim() || !signupLastName.trim() || !phone.trim() || !signupGender || signupIsAdult === null) {
       setError('Complete every sign-up field and choose an age option.')
       return
     }
@@ -1722,65 +1797,11 @@ export default function App() {
       setError('Passwords do not match.')
       return
     }
-    const phoneDigits = phone.replace(/\D/g, '')
-    if (!countryConfig[country].digits.includes(phoneDigits.length)) {
-      setError(country === 'IN' ? 'Enter a valid 10-digit Indian phone number.' : 'Enter a valid 10–11 digit Bangladesh phone number.')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(signupEmail.trim())) {
+      setSignupEmailError('Enter a valid email address.')
       return
     }
-    if (!realMode) {
-      setEmailCodeSent(true)
-      setNotice('Demo email code: 123456')
-      return
-    }
-    if (!supabase) return
-    setBusy(true)
-    try {
-      const fullPhone = `${countryConfig[country].prefix}${phoneDigits}`
-      const { error: signUpError } = await supabase.auth.signUp({
-        email: signupEmail.trim(),
-        password: signupPassword,
-        options: {
-          data: {
-            first_name: signupFirstName.trim(),
-            last_name: signupLastName.trim(),
-            phone: fullPhone,
-            gender: signupGender,
-            is_adult: signupIsAdult,
-          },
-        },
-      })
-      if (signUpError) throw signUpError
-      setEmailCodeSent(true)
-      setResendSeconds(60)
-      setNotice('A 6-digit verification code was sent to your email.')
-    } catch (reason) {
-      setErrorMessage(reason, 'Could not send the email verification code.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function resendEmailCode() {
-    if (!supabase || resendSeconds > 0) return
-    setBusy(true)
-    setError('')
-    try {
-      const { error: resendError } = await supabase.auth.resend({ email: signupEmail.trim(), type: 'signup' })
-      if (resendError) throw resendError
-      setResendSeconds(60)
-      setNotice('A new verification code was sent to your email.')
-    } catch (reason) {
-      setErrorMessage(reason, 'Could not resend the email verification code.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function verifyEmailCode(event: FormEvent) {
-    event.preventDefault()
-    setError('')
-    setNotice('')
-    if (!/^\d{6}$/.test(emailCode)) {
+    if (!/^\d{6}$/.test(emailCode.trim())) {
       setError('Enter the 6-digit email verification code.')
       return
     }
@@ -1813,12 +1834,15 @@ export default function App() {
     try {
       const { data, error: verifyError } = await supabase.auth.verifyOtp({
         email: signupEmail.trim(),
-        token: emailCode,
+        token: emailCode.trim(),
         type: 'email',
       })
       if (verifyError) throw verifyError
       if (!data.user) throw new Error('Email verification did not return an account.')
       const fullPhone = `${countryConfig[country].prefix}${phone.replace(/\D/g, '')}`
+      if (!countryConfig[country].digits.includes(phone.replace(/\D/g, '').length)) {
+        throw new Error(country === 'IN' ? 'Enter a valid 10-digit Indian phone number.' : 'Enter a valid 10–11 digit Bangladesh phone number.')
+      }
       const normalizedFirst = signupFirstName.trim().toLowerCase().replace(/[^a-z0-9]/gi, '')
       const normalizedLast = signupLastName.trim().toLowerCase().replace(/[^a-z0-9]/gi, '')
       const baseGhost = `${normalizedFirst}_${normalizedLast}`.replace(/[^a-z0-9_]/g, '').slice(0, 18) || `kotha_${data.user.id.slice(0, 6)}`
@@ -1841,7 +1865,8 @@ export default function App() {
       }
       const { error: profileError } = await supabase.from('profiles').upsert(profilePayload)
       if (profileError) throw profileError
-      await supabase.auth.updateUser({
+      const { error: updateError } = await supabase.auth.updateUser({
+        password: signupPassword,
         data: {
           first_name: signupFirstName.trim(),
           last_name: signupLastName.trim(),
@@ -1850,6 +1875,8 @@ export default function App() {
           is_adult: signupIsAdult,
         },
       })
+      if (updateError) throw updateError
+      setEmailVerified(true)
       setEmailVerified(true)
       authUserId.current = data.user.id
       await loadSupabaseData(data.user.id)
@@ -2575,12 +2602,15 @@ export default function App() {
                 </div>
                 <label className="field-label" htmlFor="signup-email">Email</label>
                 <div className="email-code-row">
-                  <input id="signup-email" className="form-input" type="email" required autoComplete="email" placeholder="you@example.com" value={signupEmail} onChange={(event) => { setSignupEmail(event.target.value); setEmailVerified(false); setEmailCodeSent(false) }} />
-                  <button type="button" className="send-code-button" onClick={() => void sendEmailCode()} disabled={busy}>{busy ? 'Sending…' : 'Send Code'}</button>
+                  <input id="signup-email" className="form-input" type="email" required autoComplete="email" aria-invalid={Boolean(signupEmailError)} aria-describedby={signupEmailError ? 'signup-email-error' : signupEmailNotice ? 'signup-email-notice' : undefined} placeholder="you@example.com" value={signupEmail} onChange={(event) => { setSignupEmail(event.target.value); setSignupEmailError(''); setSignupEmailNotice(''); setEmailVerified(false); setEmailCodeSent(false); setEmailCode(''); setResendSeconds(0) }} />
+                  <button type="button" className="send-code-button" onClick={() => void sendEmailCode()} disabled={busy || resendSeconds > 0}>{busy ? 'Sending…' : resendSeconds > 0 ? `Resend in ${resendSeconds}s` : 'Send Code'}</button>
                 </div>
+                {signupEmailError && <p id="signup-email-error" className="email-code-feedback error" role="alert">{signupEmailError}</p>}
+                {signupEmailNotice && <p id="signup-email-notice" className="email-code-feedback success" role="status">{signupEmailNotice}</p>}
                 <label className="field-label" htmlFor="email-code">Verify Code / OTP</label>
                 <input id="email-code" className="otp-input email-code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required={emailCodeSent} placeholder="6-digit code" value={emailCode} onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, '').slice(0, 6))} />
                 {emailCodeSent && <button type="button" className="text-button resend-inline" onClick={() => void resendEmailCode()} disabled={busy || resendSeconds > 0}>{resendSeconds > 0 ? `Resend in ${resendSeconds}s` : 'Resend code'}</button>}
+                {emailVerified && <p className="email-code-feedback success" role="status">Email verified.</p>}
                 <label className="field-label" htmlFor="signup-password">Password</label>
                 <div className="password-field"><input id="signup-password" className="form-input" type={showSignupPassword ? 'text' : 'password'} required minLength={6} autoComplete="new-password" value={signupPassword} onChange={(event) => setSignupPassword(event.target.value)} placeholder="Minimum 6 characters" /><button type="button" aria-label={showSignupPassword ? 'Hide password' : 'Show password'} onClick={() => setShowSignupPassword((value) => !value)}>{showSignupPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>
                 <label className="field-label" htmlFor="signup-confirm-password">Confirm Password</label>
@@ -2593,7 +2623,7 @@ export default function App() {
                 </div>
                 {error && <p className="form-error" role="alert">{error}</p>}
                 {notice && <p className="form-notice">{notice}</p>}
-                <button className="button-primary auth-submit" disabled={busy || !emailCodeSent}>{busy ? 'Verifying…' : 'Verify Email & Create Account'}<ArrowUpRight size={17} /></button>
+                <button className="button-primary auth-submit" disabled={busy || !emailCodeSent || emailVerified}>{busy ? 'Verifying…' : emailVerified ? 'Email Verified' : 'Verify Email & Create Account'}<ArrowUpRight size={17} /></button>
               </form>
             </>
           ) : (
