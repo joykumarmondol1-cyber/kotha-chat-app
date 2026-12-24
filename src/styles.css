@@ -60,14 +60,10 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .kotha-auth-form .form-input:focus, .kotha-auth-form .otp-input:focus { border-color: #9d75ff; box-shadow: 0 0 0 3px #8b5cf626; }
 .auth-name-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .auth-name-grid .field-label { margin-top: 0; }
-.email-code-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
-.send-code-button { min-width: 88px; border: 1px solid #a77cff66; border-radius: 11px; color: #fff; background: linear-gradient(135deg, #8b5cf6, #a855f7); font-size: 10px; font-weight: 750; cursor: pointer; }
-.send-code-button:disabled { opacity: .58; cursor: not-allowed; }
-.email-code-feedback { margin: 6px 0 0; font-size: 9px; line-height: 1.45; }
-.email-code-feedback.error { color: #ff8fa1; }
-.email-code-feedback.success { color: #66d99a; }
-.email-code-input { height: 50px !important; letter-spacing: .22em !important; text-align: center; }
-.resend-inline { align-self: flex-end; margin: 7px 0 1px; color: #c6afff; }
+.signup-email-error { margin: 6px 0 0; color: #ff8fa1; font-size: 9px; line-height: 1.45; }
+.signup-confirmation { margin-top: 15px; padding: 12px; border: 1px solid #55d68b55; border-radius: 12px; color: #72e0a1; background: #193329; font-size: 10px; line-height: 1.55; }
+.signup-confirmation p { margin: 0; }
+.signup-confirmation .text-button { margin-top: 9px; color: #91f0b5; }
 .password-field { position: relative; }
 .password-field .form-input { padding-right: 46px; }
 .password-field button { position: absolute; top: 50%; right: 8px; display: grid; width: 34px; height: 34px; place-items: center; transform: translateY(-50%); border: 0; border-radius: 9px; color: #aaa6bf; background: transparent; cursor: pointer; }
