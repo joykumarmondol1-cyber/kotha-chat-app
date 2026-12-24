@@ -568,6 +568,12 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .call-backdrop { z-index: 30; align-items: center; padding: 20px; }
 .messenger-call { position: fixed; inset: 0; display: flex; overflow: hidden; align-items: center; justify-content: center; color: #fff; background: radial-gradient(circle at 50% 20%, #343b68 0, #17182e 48%, #090a16 100%); backdrop-filter: blur(18px); }
 .messenger-call::before { position: absolute; inset: 0; background: linear-gradient(145deg, #6268dc12, transparent 42%, #ff7da51c); content: ''; pointer-events: none; }
+.call-remote-audio { display: none; }
+.call-connection-warning, .floating-call-warning { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 13px; border: 1px solid #ff9a9a60; border-radius: 12px; color: #fff; background: #441c2be8; box-shadow: 0 8px 24px #0005; font-size: 11px; line-height: 1.4; backdrop-filter: blur(12px); }
+.call-connection-warning { position: absolute; z-index: 8; top: max(76px, calc(env(safe-area-inset-top) + 60px)); left: 50%; width: min(calc(100% - 32px), 440px); transform: translateX(-50%); }
+.call-connection-warning button, .floating-call-warning button { flex: 0 0 auto; padding: 7px 12px; border: 0; border-radius: 9px; color: #fff; background: #e65364; font-size: 10px; font-weight: 750; cursor: pointer; }
+.floating-call-warning { position: fixed; z-index: 32; top: max(92px, calc(env(safe-area-inset-top) + 78px)); right: 18px; width: min(360px, calc(100vw - 24px)); }
+.floating-audio-enable { position: fixed; z-index: 32; top: max(92px, calc(env(safe-area-inset-top) + 78px)); right: 18px; padding: 9px 13px; border: 1px solid #ffffff36; border-radius: 11px; color: #fff; background: #25294bf2; font-size: 10px; cursor: pointer; }
 .messenger-audio-stage { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; margin-bottom: 118px; text-align: center; }
 .messenger-avatar-ring { position: relative; display: grid; width: 178px; height: 178px; margin-bottom: 26px; place-items: center; border-radius: 50%; }
 .messenger-avatar-ring .avatar { width: 132px; height: 132px; flex-basis: 132px; border: 3px solid #ffffffbf; border-radius: 50%; background: #4a4d78; font-size: 28px; box-shadow: 0 18px 55px #0005; }

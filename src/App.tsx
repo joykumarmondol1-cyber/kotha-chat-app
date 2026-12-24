@@ -1289,7 +1289,7 @@ export default function App() {
     setActiveThreadId(thread.id)
     setTab('Chats')
   }, [])
-  const { call, startCall, answerCall, declineCall, hangUp, toggleMute, toggleVideo, flipCamera, facingMode, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio } = useVoiceCall({
+  const { call, startCall, answerCall, declineCall, hangUp, retryCall, toggleMute, toggleVideo, flipCamera, facingMode, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio } = useVoiceCall({
     userId: profile?.id ?? '',
     threads,
     enabled: realMode && Boolean(profile && !profile.is_demo),
@@ -3204,12 +3204,13 @@ export default function App() {
             </section>
           </div>
         )}
+        {call && <audio ref={remoteAudio} className="call-remote-audio" autoPlay playsInline aria-label="Call audio" />}
         {call && !callMinimized && (
           <div className={`call-backdrop messenger-call ${call.media === 'video' ? 'messenger-video-call' : 'messenger-audio-call'}`}>
             {call.media === 'video' && (
               <>
                 {remoteStream
-                  ? <video ref={remoteVideo} className="messenger-remote-video" autoPlay playsInline aria-label="Remote video" />
+                  ? <video ref={remoteVideo} className="messenger-remote-video" autoPlay playsInline muted aria-label="Remote video" />
                   : <div className="messenger-video-placeholder"><Avatar profile={call.thread.peer} size="large" /></div>}
                 <div className="messenger-call-top">
                   <div><h2 id="active-call-title">{visibleName(call.thread.peer)}</h2><span>@{call.thread.peer.ghost_id} · {call.status === 'connected' ? formatDuration(callElapsed) : call.status === 'ringing' ? 'Incoming video call' : 'Connecting…'}</span></div>
@@ -3228,8 +3229,8 @@ export default function App() {
                 <p className="messenger-call-status">{call.status === 'connected' ? formatDuration(callElapsed) : call.status === 'ringing' ? 'Incoming voice call…' : call.status === 'calling' ? 'Calling…' : 'Connecting…'}</p>
               </div>
             )}
-            {call.media === 'audio' && <audio ref={remoteAudio} autoPlay playsInline />}
             {audioNeedsTap && <button className="enable-call-audio" onClick={() => void enableRemoteAudio()}>Tap to enable call audio</button>}
+            {call.connectionIssue && <div className="call-connection-warning" role="alert"><span>Connection failed — try switching network or retrying</span><button type="button" onClick={() => void retryCall()}>Retry</button></div>}
             {call.direction === 'incoming' && call.status === 'ringing' ? (
               <div className="messenger-call-actions incoming-call-actions">
                 <button className="messenger-call-action decline" aria-label="Decline call" onClick={() => void declineCall()}><PhoneOff size={22} /><span>Decline</span></button>
@@ -3275,6 +3276,8 @@ export default function App() {
             </span>
           </button>
         )}
+        {call && callMinimized && call.connectionIssue && <div className="floating-call-warning" role="alert"><span>Connection failed — try switching network or retrying</span><button type="button" onClick={() => void retryCall()}>Retry</button></div>}
+        {call && callMinimized && audioNeedsTap && <button type="button" className="floating-audio-enable" onClick={() => void enableRemoteAudio()}>Tap to enable call audio</button>}
       </section>
       <span className="desktop-caption"><ShieldCheck size={13} /> A quieter kind of connection.</span>
     </main>

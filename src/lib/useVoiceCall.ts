@@ -4,7 +4,7 @@ import { supabase } from './supabase'
 import type { Thread } from './types'
 import { createUuid } from './uuid'
 
-type SignalKind = 'offer' | 'answer' | 'candidate' | 'reject' | 'hangup'
+type SignalKind = 'offer' | 'answer' | 'ice-candidate' | 'candidate' | 'reject' | 'hangup'
 type CallStatus = 'ringing' | 'calling' | 'connecting' | 'connected'
 type CallDirection = 'incoming' | 'outgoing'
 type CallMedia = 'audio' | 'video'
@@ -27,6 +27,10 @@ interface CallView {
   media: CallMedia
   muted: boolean
   videoMuted: boolean
+  connectionState?: RTCPeerConnectionState
+  iceConnectionState?: RTCIceConnectionState
+  iceGatheringState?: RTCIceGatheringState
+  connectionIssue?: boolean
 }
 
 interface CallSession {
@@ -37,8 +41,11 @@ interface CallSession {
   localStream?: MediaStream
   pendingCandidates: RTCIceCandidateInit[]
   pendingLocalCandidates: RTCIceCandidateInit[]
+  remoteDescriptionReady: boolean
+  remoteStream?: MediaStream
   localDescriptionSent: boolean
   timeout?: number
+  iceCheckingTimeout?: number
 }
 
 interface UseVoiceCallOptions {
@@ -57,8 +64,25 @@ function isCallSignal(value: unknown): value is CallSignal {
     && typeof signal.conversationId === 'string'
     && typeof signal.fromId === 'string'
     && typeof signal.toId === 'string'
-    && ['offer', 'answer', 'candidate', 'reject', 'hangup'].includes(signal.kind ?? '')
+    && ['offer', 'answer', 'ice-candidate', 'candidate', 'reject', 'hangup'].includes(signal.kind ?? '')
     && (signal.media === undefined || signal.media === 'audio' || signal.media === 'video')
+}
+
+function getIceServers(): RTCIceServer[] {
+  const turnUrls = (import.meta.env.VITE_TURN_URLS ?? '').split(',').map((url) => url.trim()).filter(Boolean)
+  const turnUsername = import.meta.env.VITE_TURN_USERNAME
+  const turnCredential = import.meta.env.VITE_TURN_CREDENTIAL
+  const servers: RTCIceServer[] = [{
+    urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'],
+  }]
+
+  if (turnUrls.length && turnUsername && turnCredential) {
+    servers.push({ urls: turnUrls, username: turnUsername, credential: turnCredential })
+  } else if (turnUrls.length) {
+    console.warn('[Kotha WebRTC] TURN URLs are configured without both username and credential; TURN will be skipped.')
+  }
+
+  return servers
 }
 
 export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, onNotice }: UseVoiceCallOptions) {
@@ -119,6 +143,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
   const closeSession = useCallback((current: CallSession) => {
     if (session.current !== current) return
     if (current.timeout) window.clearTimeout(current.timeout)
+    if (current.iceCheckingTimeout) window.clearTimeout(current.iceCheckingTimeout)
     current.peerConnection?.close()
     current.localStream?.getTracks().forEach((track) => track.stop())
     if (remoteAudio.current) remoteAudio.current.srcObject = null
@@ -157,17 +182,22 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
 
   const drainCandidates = useCallback(async (current: CallSession) => {
     const peerConnection = current.peerConnection
-    if (!peerConnection?.remoteDescription) return
-    const candidates = current.pendingCandidates.splice(0)
-    for (const candidate of candidates) await peerConnection.addIceCandidate(candidate)
+    if (!peerConnection?.remoteDescription || !current.remoteDescriptionReady) return
+    while (current.pendingCandidates.length && session.current === current) {
+      const candidate = current.pendingCandidates.shift()
+      if (candidate) await peerConnection.addIceCandidate(candidate)
+    }
   }, [])
 
   const createPeerConnection = useCallback((current: CallSession) => {
-    const peerConnection = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-    })
+    const peerConnection = new RTCPeerConnection({ iceServers: getIceServers() })
     current.peerConnection = peerConnection
     current.localStream?.getTracks().forEach((track) => peerConnection.addTrack(track, current.localStream!))
+    console.info('[Kotha WebRTC] Initial peer state:', {
+      connectionState: peerConnection.connectionState,
+      iceConnectionState: peerConnection.iceConnectionState,
+      iceGatheringState: peerConnection.iceGatheringState,
+    })
     peerConnection.onicecandidate = (event) => {
       if (!event.candidate || session.current !== current) return
       const candidate = event.candidate.toJSON()
@@ -175,25 +205,58 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
         current.pendingLocalCandidates.push(candidate)
         return
       }
-      void sendSignal(current, 'candidate', { candidate }).catch((reason: unknown) => {
+      void sendSignal(current, 'ice-candidate', { candidate }).catch((reason: unknown) => {
         callbacks.current.onError(reason, 'Could not send a voice call connection update.')
       })
     }
     peerConnection.ontrack = (event) => {
-      const stream = event.streams[0]
-      if (!stream || session.current !== current) return
+      if (session.current !== current) return
+      const stream = event.streams[0] ?? current.remoteStream ?? new MediaStream()
+      if (!event.streams[0] && !stream.getTracks().some((track) => track.id === event.track.id)) stream.addTrack(event.track)
+      current.remoteStream = stream
       setRemoteStream(stream)
     }
     peerConnection.onconnectionstatechange = () => {
       if (session.current !== current) return
-      if (peerConnection.connectionState === 'connected') updateSession(current, { status: 'connected' })
-      if (peerConnection.connectionState === 'failed') {
-        callbacks.current.onNotice('The call could not connect. Check your network and try again.')
-        closeSession(current)
+      console.info('[Kotha WebRTC] connectionState changed:', peerConnection.connectionState)
+      if (peerConnection.connectionState === 'connected') {
+        if (current.iceCheckingTimeout) window.clearTimeout(current.iceCheckingTimeout)
+        current.iceCheckingTimeout = undefined
+        updateSession(current, { status: 'connected', connectionState: 'connected', connectionIssue: false })
+        return
+      }
+      updateSession(current, {
+        connectionState: peerConnection.connectionState,
+        ...(peerConnection.connectionState === 'failed' ? { connectionIssue: true } : {}),
+      })
+    }
+    peerConnection.oniceconnectionstatechange = () => {
+      if (session.current !== current) return
+      const state = peerConnection.iceConnectionState
+      console.info('[Kotha WebRTC] iceConnectionState changed:', state)
+      if (current.iceCheckingTimeout) window.clearTimeout(current.iceCheckingTimeout)
+      current.iceCheckingTimeout = undefined
+      updateSession(current, {
+        iceConnectionState: state,
+        ...(state === 'checking' ? { connectionIssue: false } : {}),
+        ...(state === 'failed' ? { connectionIssue: true } : {}),
+        ...(['connected', 'completed'].includes(state) ? { connectionIssue: false, status: 'connected' as const } : {}),
+      })
+      if (state === 'checking') {
+        current.iceCheckingTimeout = window.setTimeout(() => {
+          current.iceCheckingTimeout = undefined
+          if (session.current !== current || peerConnection.iceConnectionState !== 'checking') return
+          updateSession(current, { connectionIssue: true })
+        }, 10_000)
       }
     }
+    peerConnection.onicegatheringstatechange = () => {
+      if (session.current !== current) return
+      console.info('[Kotha WebRTC] iceGatheringState changed:', peerConnection.iceGatheringState)
+      updateSession(current, { iceGatheringState: peerConnection.iceGatheringState })
+    }
     return peerConnection
-  }, [closeSession, sendSignal, updateSession])
+  }, [sendSignal, updateSession])
 
   const handleSignal = useCallback(async (payload: unknown) => {
     if (!isCallSignal(payload) || payload.toId !== userId || payload.fromId === userId) return
@@ -209,6 +272,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
             view: { thread, direction: 'incoming', status: 'ringing', media: payload.media ?? 'audio', muted: false, videoMuted: false },
             pendingCandidates: [],
             pendingLocalCandidates: [],
+            remoteDescriptionReady: false,
             localDescriptionSent: false,
           }
           await sendSignal(busyCall, 'reject')
@@ -222,6 +286,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
         offer: payload.description,
         pendingCandidates: [],
         pendingLocalCandidates: [],
+        remoteDescriptionReady: false,
         localDescriptionSent: false,
       }
       current = incoming
@@ -239,15 +304,26 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     }
 
     if (!current || current.callId !== payload.callId || current.view.thread.id !== payload.conversationId) return
-    if (payload.kind === 'candidate' && payload.candidate) {
-      if (current.peerConnection?.remoteDescription) await current.peerConnection.addIceCandidate(payload.candidate)
+    if ((payload.kind === 'ice-candidate' || payload.kind === 'candidate') && payload.candidate) {
+      if (current.peerConnection?.remoteDescription && current.remoteDescriptionReady) {
+        await current.peerConnection.addIceCandidate(payload.candidate)
+      }
       else current.pendingCandidates.push(payload.candidate)
       return
     }
     if (payload.kind === 'answer' && payload.description && current.view.direction === 'outgoing' && current.peerConnection) {
       await current.peerConnection.setRemoteDescription(payload.description)
+      current.remoteDescriptionReady = true
       await drainCandidates(current)
-      updateSession(current, { status: 'connecting' })
+      const peerConnection = current.peerConnection
+      const connected = peerConnection.connectionState === 'connected'
+        || ['connected', 'completed'].includes(peerConnection.iceConnectionState)
+      updateSession(current, {
+        status: connected ? 'connected' : 'connecting',
+        connectionState: peerConnection.connectionState,
+        iceConnectionState: peerConnection.iceConnectionState,
+        iceGatheringState: peerConnection.iceGatheringState,
+      })
       return
     }
     if (payload.kind === 'reject') {
@@ -380,6 +456,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
       localStream,
       pendingCandidates: [],
       pendingLocalCandidates: [],
+      remoteDescriptionReady: false,
       localDescriptionSent: false,
     }
     facingModeRef.current = 'user'
@@ -394,7 +471,7 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
       await sendSignal(current, 'offer', { description: peerConnection.localDescription?.toJSON() })
       current.localDescriptionSent = true
       for (const candidate of current.pendingLocalCandidates.splice(0)) {
-        await sendSignal(current, 'candidate', { candidate })
+        await sendSignal(current, 'ice-candidate', { candidate })
       }
       current.timeout = window.setTimeout(() => {
         if (session.current !== current) return
@@ -413,6 +490,9 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
   const answerCall = useCallback(async () => {
     const current = session.current
     if (!current || current.view.direction !== 'incoming' || !current.offer) return
+    if (remoteAudio.current) {
+      void remoteAudio.current.play().catch(() => setAudioNeedsTap(true))
+    }
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       const message = current.view.media === 'video' ? 'Camera and microphone access requires a secure browser context.' : 'Microphone access requires a secure browser context.'
       callbacks.current.onError(new Error(message), current.view.media === 'video' ? 'Allow camera and microphone access over HTTPS or a supported local network address.' : 'Allow microphone access over HTTPS or a supported local network address.')
@@ -426,15 +506,23 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
       setLocalStream(current.localStream)
       const peerConnection = createPeerConnection(current)
       await peerConnection.setRemoteDescription(current.offer)
+      current.remoteDescriptionReady = true
       await drainCandidates(current)
       const answer = await peerConnection.createAnswer()
       await peerConnection.setLocalDescription(answer)
       await sendSignal(current, 'answer', { description: peerConnection.localDescription?.toJSON() })
       current.localDescriptionSent = true
       for (const candidate of current.pendingLocalCandidates.splice(0)) {
-        await sendSignal(current, 'candidate', { candidate })
+        await sendSignal(current, 'ice-candidate', { candidate })
       }
-      updateSession(current, { status: 'connecting' })
+      const connected = peerConnection.connectionState === 'connected'
+        || ['connected', 'completed'].includes(peerConnection.iceConnectionState)
+      updateSession(current, {
+        status: connected ? 'connected' : 'connecting',
+        connectionState: peerConnection.connectionState,
+        iceConnectionState: peerConnection.iceConnectionState,
+        iceGatheringState: peerConnection.iceGatheringState,
+      })
     } catch (reason) {
       try {
         await sendSignal(current, 'reject')
@@ -469,6 +557,14 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
       closeSession(current)
     }
   }, [closeSession, sendSignal])
+
+  const retryCall = useCallback(async () => {
+    const current = session.current
+    if (!current) return
+    const { thread, media } = current.view
+    await hangUp()
+    await startCall(thread, media)
+  }, [hangUp, startCall])
 
   const toggleMute = useCallback(() => {
     const current = session.current
@@ -555,19 +651,25 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
 
   useEffect(() => {
     if (!remoteStream) return
-    const remoteMedia = call?.media === 'video' ? remoteVideo.current : remoteAudio.current
-    if (!remoteMedia) return
-    remoteMedia.srcObject = remoteStream
-    void remoteMedia.play()
-      .then(() => setAudioNeedsTap(false))
-      .catch(() => setAudioNeedsTap(true))
+    if (remoteAudio.current) {
+      remoteAudio.current.srcObject = remoteStream
+      void remoteAudio.current.play()
+        .then(() => setAudioNeedsTap(false))
+        .catch(() => setAudioNeedsTap(true))
+    }
+    if (call?.media === 'video' && remoteVideo.current) {
+      remoteVideo.current.srcObject = remoteStream
+      void remoteVideo.current.play().catch((reason: unknown) => {
+        console.warn('[Kotha WebRTC] Remote video playback failed:', reason)
+      })
+    }
   }, [call?.media, remoteStream])
 
   const enableRemoteAudio = useCallback(async () => {
-    const remoteMedia = session.current?.view.media === 'video' ? remoteVideo.current : remoteAudio.current
-    if (!remoteMedia) return
+    const audio = remoteAudio.current
+    if (!audio) return
     try {
-      await remoteMedia.play()
+      await audio.play()
       setAudioNeedsTap(false)
     } catch (reason) {
       setAudioNeedsTap(true)
@@ -575,5 +677,5 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     }
   }, [])
 
-  return { call, startCall, answerCall, declineCall, hangUp, toggleMute, toggleVideo, flipCamera, facingMode, facingModeRef, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio }
+  return { call, startCall, answerCall, declineCall, hangUp, retryCall, toggleMute, toggleVideo, flipCamera, facingMode, facingModeRef, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio }
 }
