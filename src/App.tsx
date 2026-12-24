@@ -334,7 +334,7 @@ export default function App() {
   const [showSignupConfirmPassword, setShowSignupConfirmPassword] = useState(false)
   const [emailCode, setEmailCode] = useState('')
   const [emailCodeSent, setEmailCodeSent] = useState(false)
-  const [emailVerified, setEmailVerified] = useState(false)
+  const [_emailVerified, setEmailVerified] = useState(false)
   const [resendSeconds, setResendSeconds] = useState(0)
   const [displayName, setDisplayName] = useState(seedDemo.currentProfile?.full_name ?? '')
   const [ghostId, setGhostId] = useState(seedDemo.currentProfile?.ghost_id ?? '')
