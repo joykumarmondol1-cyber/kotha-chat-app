@@ -161,7 +161,10 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .header-top { display: flex; align-items: center; justify-content: space-between; }
 .header-top .brand-icon { width: 34px; height: 34px; flex-basis: 34px; border-radius: 12px; }
 .header-top .brand-icon i { right: 9px; bottom: 10px; width: 3px; height: 3px; }
-.header-greeting { margin: 5px 0 0 42px; color: #a0a1af; font-size: 9px; }
+.header-brand { display: grid; grid-template-columns: 34px auto; grid-template-rows: 34px auto; align-items: center; column-gap: 9px; }
+.header-brand .brand-lockup { grid-column: 1; grid-row: 1; }
+.header-brand-name { grid-column: 2; grid-row: 1; color: #34354a; font-family: Manrope, sans-serif; font-size: 19px; font-weight: 800; letter-spacing: -.055em; }
+.header-greeting { grid-column: 1 / -1; grid-row: 2; margin: 3px 0 0; color: #a0a1af; font-size: 9px; }
 .header-actions { display: flex; align-items: center; gap: 7px; }
 .header-icon { display: grid; width: 35px; height: 35px; flex: 0 0 35px; place-items: center; border: 1px solid #efeff4; border-radius: 12px; color: #58596c; background: #fff; cursor: pointer; transition: background .2s, color .2s; }
 .header-icon:hover { color: var(--purple); background: #f7f7ff; }

@@ -2758,7 +2758,11 @@ export default function App() {
           ) : (
             <>
               <div className="header-top">
-                <div><Brand compact /><p className="header-greeting">A little more personal.</p></div>
+                <div className="header-brand">
+                  <Brand compact />
+                  <strong className="header-brand-name">Kotha</strong>
+                  <p className="header-greeting">A little more personal.</p>
+                </div>
                 <div className="header-actions">
                   <button className="header-icon" aria-label="Search" onClick={() => document.getElementById('search-people')?.focus()}><Search size={19} /></button>
                   <button className="profile-shortcut" aria-label="Open profile" onClick={() => openUserProfile(profile)}><Avatar profile={profile} size="small" /></button>
