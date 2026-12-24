@@ -1272,7 +1272,7 @@ export default function App() {
     setActiveThreadId(thread.id)
     setTab('Chats')
   }, [])
-  const { call, startCall, answerCall, declineCall, hangUp, toggleMute, toggleVideo, flipCamera, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio } = useVoiceCall({
+  const { call, startCall, answerCall, declineCall, hangUp, toggleMute, toggleVideo, flipCamera, facingMode, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio } = useVoiceCall({
     userId: profile?.id ?? '',
     threads,
     enabled: realMode && Boolean(profile && !profile.is_demo),
@@ -1303,7 +1303,7 @@ export default function App() {
     for (const video of [localVideo.current, miniLocalVideo.current]) {
       if (video) video.srcObject = localStream
     }
-  }, [localStream, callMinimized, call])
+  }, [localStream, callMinimized, call, facingMode])
 
   useEffect(() => {
     for (const video of [remoteVideo.current, miniRemoteVideo.current]) {
@@ -1348,7 +1348,7 @@ export default function App() {
     return () => {
       if (video.srcObject === localStream) video.srcObject = null
     }
-  }, [localStream])
+  }, [localStream, facingMode])
 
   useEffect(() => () => {
     if (emojiPressTimer.current !== null) window.clearTimeout(emojiPressTimer.current)
@@ -3036,7 +3036,7 @@ export default function App() {
                 <div className="messenger-call-top">
                   <div><h2 id="active-call-title">{visibleName(call.thread.peer)}</h2><span>@{call.thread.peer.ghost_id} · {call.status === 'connected' ? formatDuration(callElapsed) : call.status === 'ringing' ? 'Incoming video call' : 'Connecting…'}</span></div>
                 </div>
-                {localStream && <video ref={localVideo} className="messenger-local-video" muted autoPlay playsInline aria-label="Your camera preview" />}
+                {localStream && <video ref={localVideo} className="messenger-local-video" style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : 'none' }} muted autoPlay playsInline aria-label="Your camera preview" />}
               </>
             )}
             {call.media === 'audio' && (
@@ -3082,7 +3082,7 @@ export default function App() {
                 {remoteStream
                   ? <video ref={miniRemoteVideo} className="floating-call-preview" autoPlay playsInline muted aria-label="Minimized remote video" />
                   : <span className="floating-call-avatar"><Avatar profile={call.thread.peer} size="small" /></span>}
-                {localStream && <video ref={miniLocalVideo} className="floating-self-preview" muted autoPlay playsInline aria-label="Minimized self preview" />}
+                {localStream && <video ref={miniLocalVideo} className="floating-self-preview" style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : 'none' }} muted autoPlay playsInline aria-label="Minimized self preview" />}
               </>
             ) : (
               <span className="floating-call-avatar"><Avatar profile={call.thread.peer} size="small" /><i /></span>

@@ -66,6 +66,8 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null)
   const [localStream, setLocalStream] = useState<MediaStream | null>(null)
   const [audioNeedsTap, setAudioNeedsTap] = useState(false)
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user')
+  const facingModeRef = useRef<'user' | 'environment'>('user')
   const remoteAudio = useRef<HTMLAudioElement>(null)
   const remoteVideo = useRef<HTMLVideoElement>(null)
   const channels = useRef(new Map<string, RealtimeChannel>())
@@ -124,6 +126,8 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     setRemoteStream(null)
     setLocalStream(null)
     setAudioNeedsTap(false)
+    facingModeRef.current = 'user'
+    setFacingMode('user')
     session.current = null
     setCall(null)
   }, [])
@@ -378,6 +382,8 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
       pendingLocalCandidates: [],
       localDescriptionSent: false,
     }
+    facingModeRef.current = 'user'
+    setFacingMode('user')
     session.current = current
     setCall(current.view)
     setLocalStream(localStream)
@@ -415,6 +421,8 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     if (current.timeout) window.clearTimeout(current.timeout)
     try {
       current.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: current.view.media === 'video' })
+      facingModeRef.current = 'user'
+      setFacingMode('user')
       setLocalStream(current.localStream)
       const peerConnection = createPeerConnection(current)
       await peerConnection.setRemoteDescription(current.offer)
@@ -483,28 +491,65 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     if (!current || current.view.media !== 'video' || !current.localStream) return
     const activeTrack = current.localStream.getVideoTracks()[0]
     if (!activeTrack) return
-    const currentFacing = activeTrack.getSettings().facingMode
-    const nextFacing = currentFacing === 'environment' ? 'user' : 'environment'
-    let replacement: MediaStream
+    const nextFacing = facingModeRef.current === 'environment' ? 'user' : 'environment'
+    let replacement: MediaStream | null = null
+
+    activeTrack.stop()
+    current.localStream.removeTrack(activeTrack)
+
     try {
       replacement = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { exact: nextFacing } },
         audio: false,
-        video: { facingMode: { ideal: nextFacing } },
       })
-    } catch (reason) {
-      callbacks.current.onError(reason, 'Could not switch the camera.')
-      return
+    } catch {
+      try {
+        replacement = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: nextFacing },
+          audio: false,
+        })
+      } catch {
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices()
+          const videoDevices = devices.filter((device) => device.kind === 'videoinput')
+          const oldDeviceId = activeTrack.getSettings().deviceId
+          const alternateDevice = videoDevices.find((device) => device.deviceId && device.deviceId !== oldDeviceId)
+            ?? videoDevices.find((device) => device.deviceId)
+          if (alternateDevice?.deviceId) {
+            replacement = await navigator.mediaDevices.getUserMedia({
+              video: { deviceId: { exact: alternateDevice.deviceId } },
+              audio: false,
+            })
+          }
+        } catch (reason) {
+          callbacks.current.onError(reason, 'Could not switch the camera.')
+          return
+        }
+      }
     }
-    const replacementTrack = replacement.getVideoTracks()[0]
+
+    const replacementTrack = replacement?.getVideoTracks()[0]
     if (!replacementTrack) {
-      replacement.getTracks().forEach((track) => track.stop())
+      replacement?.getTracks().forEach((track) => track.stop())
+      callbacks.current.onError(new Error('No replacement video track was available.'), 'Could not switch the camera.')
       return
     }
     const sender = current.peerConnection?.getSenders().find((item) => item.track?.kind === 'video')
-    if (sender) await sender.replaceTrack(replacementTrack)
-    activeTrack.stop()
-    current.localStream.removeTrack(activeTrack)
+    if (!sender) {
+      replacementTrack.stop()
+      callbacks.current.onError(new Error('The active video sender is unavailable.'), 'Could not switch the camera.')
+      return
+    }
+    try {
+      await sender.replaceTrack(replacementTrack)
+    } catch (reason) {
+      replacementTrack.stop()
+      callbacks.current.onError(reason, 'Could not switch the camera.')
+      return
+    }
     current.localStream.addTrack(replacementTrack)
+    facingModeRef.current = nextFacing
+    setFacingMode(nextFacing)
     setLocalStream(current.localStream)
   }, [])
 
@@ -530,5 +575,5 @@ export function useVoiceCall({ userId, threads, enabled, onError, onIncoming, on
     }
   }, [])
 
-  return { call, startCall, answerCall, declineCall, hangUp, toggleMute, toggleVideo, flipCamera, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio }
+  return { call, startCall, answerCall, declineCall, hangUp, toggleMute, toggleVideo, flipCamera, facingMode, facingModeRef, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio }
 }
