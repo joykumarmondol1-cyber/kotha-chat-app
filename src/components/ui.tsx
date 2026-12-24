@@ -1,4 +1,3 @@
-import { MessageCircle } from 'lucide-react'
 import type { Profile } from '../lib/types'
 
 export function Avatar({ profile, size = 'normal', className = '' }: { profile: Pick<Profile, 'full_name' | 'avatar_url' | 'mood'>; size?: 'tiny' | 'small' | 'normal' | 'large'; className?: string }) {
@@ -13,8 +12,7 @@ export function Avatar({ profile, size = 'normal', className = '' }: { profile: 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <div className={`brand-lockup ${compact ? 'brand-compact' : ''}`}>
-      <span className="brand-icon"><MessageCircle size={compact ? 20 : 25} strokeWidth={2.2} /><i /></span>
-      <span className="brand-word">Kotha<span>.</span></span>
+      <img className="brand-logo" src="/kotha-logo.jpg" alt="Kotha" />
     </div>
   )
 }

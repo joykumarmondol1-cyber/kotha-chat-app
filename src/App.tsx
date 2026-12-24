@@ -480,7 +480,7 @@ export default function App() {
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !document.hidden) return
     const options: NotificationOptions = {
       body,
-      icon: '/kotha.svg',
+      icon: '/kotha-logo.jpg',
       tag,
       data: { conversationId },
     }
