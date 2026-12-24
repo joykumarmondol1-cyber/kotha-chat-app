@@ -463,6 +463,9 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .profile-timeline-identity h2 { overflow: hidden; margin: 0; color: #36374d; font-family: Manrope, sans-serif; font-size: 15px; font-weight: 750; letter-spacing: -.04em; text-overflow: ellipsis; white-space: nowrap; }
 .profile-timeline-identity > span { display: block; margin-top: 3px; color: var(--purple); font-size: 9px; font-weight: 600; }
 .profile-timeline-identity > small { display: block; margin-top: 6px; color: #9697a5; font-size: 8px; }
+.profile-follow-stats { display: flex; flex-wrap: wrap; gap: 11px; margin-top: 7px; color: #9293a2; font-size: 8px; }
+.profile-follow-stats strong { color: #4a4b60; font-size: 9px; font-weight: 750; }
+.peer-follow-stats { margin: 12px 2px; }
 .profile-timeline-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 19px 2px 9px; }
 .profile-timeline-title h3 { margin: 3px 0 0; color: #3d3e53; font-family: Manrope, sans-serif; font-size: 15px; font-weight: 750; letter-spacing: -.04em; }
 .profile-post-list { margin-top: 0; }
@@ -520,12 +523,18 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .modal-title-row h2 { font-size: 18px; }
 .modal-search { margin: 14px 0 8px; }
 .contact-list { max-height: 40vh; overflow-y: auto; }
-.contact-row { display: flex; width: 100%; min-height: 59px; align-items: center; gap: 10px; padding: 7px 2px; border: 0; border-bottom: 1px solid #f2f2f6; background: #fff; text-align: left; cursor: pointer; }
-.contact-row > span:nth-child(2) { min-width: 0; flex: 1; }
+.contact-row { display: flex; width: 100%; min-height: 59px; align-items: center; gap: 8px; padding: 7px 2px; border-bottom: 1px solid #f2f2f6; background: #fff; }
+.contact-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 10px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.contact-open > span:nth-child(2) { min-width: 0; flex: 1; }
 .contact-row strong, .contact-row small { display: block; }
 .contact-row strong { color: #414257; font-size: 10px; font-weight: 650; }
 .contact-row small { margin-top: 3px; color: #a0a1af; font-size: 8px; }
-.contact-row > svg { color: #9b9cad; }
+.contact-open > svg { flex: 0 0 auto; color: #9b9cad; }
+.follow-button { min-height: 29px; flex: 0 0 auto; padding: 0 10px; border: 1px solid #dcdcf5; border-radius: 9px; color: #fff; background: var(--purple); font-size: 8px; font-weight: 700; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.follow-button.is-following { border-color: #e8e8f1; color: #717287; background: #f7f7fb; }
+.follow-button:disabled { opacity: .58; cursor: not-allowed; }
+.profile-timeline-heading > .follow-button { align-self: flex-start; }
+.call-options-modal > .follow-button { display: block; margin-left: auto; }
 .contact-empty { padding: 18px 0; color: #999aa8; font-size: 10px; text-align: center; }
 .modal-privacy { display: flex; align-items: center; justify-content: center; gap: 5px; margin: 13px 0 0; color: #999aa8; font-size: 8px; }
 .call-options-modal { padding-bottom: max(20px, env(safe-area-inset-bottom)); }

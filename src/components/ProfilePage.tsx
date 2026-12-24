@@ -6,6 +6,8 @@ import { Avatar, Toggle } from './ui'
 
 interface ProfilePageProps {
   profile: Profile
+  followers: number
+  following: number
   updateProfile: (update: Partial<Profile>) => Promise<void>
   signOut: () => Promise<void>
   onEdit: () => void
@@ -13,7 +15,7 @@ interface ProfilePageProps {
   requestNotifications: () => Promise<void>
 }
 
-export default function ProfilePage({ profile, updateProfile, signOut, onEdit, notificationPermission, requestNotifications }: ProfilePageProps) {
+export default function ProfilePage({ profile, followers, following, updateProfile, signOut, onEdit, notificationPermission, requestNotifications }: ProfilePageProps) {
   const [saving, setSaving] = useState(false)
   const privacyItems: { key: 'hide_phone' | 'default_vanish' | 'default_silent'; title: string; description: string; icon: typeof LockKeyhole }[] = [
     { key: 'hide_phone', title: 'Hide phone number', description: 'Ghost Mode · Only you see it', icon: LockKeyhole },
@@ -35,7 +37,7 @@ export default function ProfilePage({ profile, updateProfile, signOut, onEdit, n
       <div className="profile-page-heading"><div><span className="section-kicker">YOUR SPACE, YOUR RULES</span><h2>My profile</h2></div><button className="header-icon" aria-label="Settings"><Settings2 size={19} /></button></div>
       <section className="profile-identity">
         <span className="profile-avatar-frame"><Avatar profile={profile} size="large" /><span className="verified-badge"><Check size={11} /></span></span>
-        <div className="identity-copy"><h3>{profile.full_name}</h3><span className="identity-ghost">@{profile.ghost_id}</span><p>{profile.phone ? `${profile.phone.slice(0, 7)}... · ${profile.hide_phone ? 'Hidden' : 'Visible to connections'}` : 'Phone: hidden from everyone'}</p></div>
+        <div className="identity-copy"><h3>{profile.full_name}</h3><span className="identity-ghost">@{profile.ghost_id}</span><p>{profile.phone ? `${profile.phone.slice(0, 7)}... · ${profile.hide_phone ? 'Hidden' : 'Visible to connections'}` : 'Phone: hidden from everyone'}</p><div className="profile-follow-stats"><span><strong>{followers}</strong> Followers</span><span><strong>{following}</strong> Following</span></div></div>
         <button className="edit-profile" onClick={onEdit}>Edit</button>
       </section>
       <section className="profile-section">

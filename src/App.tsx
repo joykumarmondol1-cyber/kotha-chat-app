@@ -38,6 +38,11 @@ type FeedPost = FeedPostRow & {
   starredByMe: boolean
 }
 
+type FollowStats = {
+  followers: number
+  following: number
+}
+
 type FeedComment = {
   id: string
   post_id: string
@@ -74,6 +79,20 @@ type IncomingMessageBanner = {
   conversationId: string
   peer: Profile
   preview: string
+}
+
+function FollowButton({ following, disabled, onClick }: { following: boolean; disabled: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className={`follow-button ${following ? 'is-following' : ''}`}
+      onClick={onClick}
+      disabled={disabled}
+      aria-pressed={following}
+    >
+      {following ? 'Following' : 'Follow'}
+    </button>
+  )
 }
 
 const countryConfig: Record<Country, { name: string; prefix: string; flag: string; digits: number[] }> = {
@@ -379,6 +398,10 @@ export default function App() {
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([])
   const [feedLoaded, setFeedLoaded] = useState(false)
   const [feedLoading, setFeedLoading] = useState(false)
+  const [followingIds, setFollowingIds] = useState<string[]>([])
+  const [followsLoaded, setFollowsLoaded] = useState(false)
+  const [followStats, setFollowStats] = useState<Record<string, FollowStats>>({})
+  const [followBusyId, setFollowBusyId] = useState<string | null>(null)
   const [viewedProfile, setViewedProfile] = useState<Profile | null>(null)
   const [showProfileSettings, setShowProfileSettings] = useState(false)
   const [profilePosts, setProfilePosts] = useState<FeedPost[]>([])
@@ -444,6 +467,11 @@ export default function App() {
   const activeProfile = viewedProfile && viewedProfile.id !== profile?.id ? viewedProfile : profile
 
   const activeThread = threads.find((thread) => thread.id === activeThreadId) ?? null
+  const followProfileTarget = showPeerProfile && activeThread
+    ? activeThread.peer
+    : tab === 'Profile'
+      ? activeProfile
+      : null
   const unreadTotal = threads.reduce((total, thread) => total + (thread.unreadCount ?? 0), 0)
   activeThreadIdRef.current = activeThreadId
   threadsRef.current = threads
@@ -641,19 +669,31 @@ export default function App() {
       setFeedPosts([])
       setFeedLoaded(false)
       setFeedLoading(false)
+      setFollowingIds([])
+      setFollowsLoaded(false)
       return
     }
     const client = supabase
 
     setFeedLoading(true)
     try {
-      const { data: postData, error: postError } = await supabase
-        .from('posts')
-        .select('id,user_id,content,image_url,shares_count,shared_from_post_id,created_at')
-        .order('created_at', { ascending: false })
-        .limit(100)
+      const [{ data: postData, error: postError }, { data: followData, error: followError }] = await Promise.all([
+        client.rpc('latest_followed_feed_posts'),
+        client.from('follows').select('following_id').eq('follower_id', profile.id),
+      ])
       if (postError) throw postError
-      const posts = (postData ?? []) as FeedPostRow[]
+      if (followError) throw followError
+      const nextFollowingIds = (followData ?? []).map((follow) => follow.following_id)
+      setFollowingIds(nextFollowingIds)
+      setFollowsLoaded(true)
+
+      const newestByAuthor = new Map<string, FeedPostRow>()
+      for (const post of (postData ?? []) as FeedPostRow[]) {
+        const current = newestByAuthor.get(post.user_id)
+        if (!current || post.created_at > current.created_at) newestByAuthor.set(post.user_id, post)
+      }
+      const posts = [...newestByAuthor.values()].sort((left, right) =>
+        right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id))
       if (!posts.length) {
         setFeedPosts([])
         setFeedLoaded(true)
@@ -717,6 +757,27 @@ export default function App() {
       setFeedLoading(false)
     }
   }, [profile?.id, realMode])
+
+  const refreshFollowStats = useCallback(async (targetId: string) => {
+    if (!supabase || !realMode) {
+      setFollowStats((current) => ({ ...current, [targetId]: { followers: 0, following: 0 } }))
+      return
+    }
+
+    const [followersResult, followingResult] = await Promise.all([
+      supabase.from('follows').select('follower_id', { count: 'exact', head: true }).eq('following_id', targetId),
+      supabase.from('follows').select('following_id', { count: 'exact', head: true }).eq('follower_id', targetId),
+    ])
+    if (followersResult.error) throw followersResult.error
+    if (followingResult.error) throw followingResult.error
+    setFollowStats((current) => ({
+      ...current,
+      [targetId]: {
+        followers: followersResult.count ?? 0,
+        following: followingResult.count ?? 0,
+      },
+    }))
+  }, [realMode])
 
   const refreshProfilePosts = useCallback(async (target: Profile | null) => {
     const requestId = ++profilePostsRequest.current
@@ -919,6 +980,37 @@ export default function App() {
   }, [refreshFeed])
 
   useEffect(() => {
+    if (!realMode || !profile || !supabase) {
+      setFollowingIds([])
+      setFollowsLoaded(true)
+      return
+    }
+
+    let active = true
+    setFollowsLoaded(false)
+    void (async () => {
+      try {
+        const { data, error: followError } = await supabase.from('follows').select('following_id').eq('follower_id', profile.id)
+        if (!active) return
+        if (followError) throw followError
+        setFollowingIds((data ?? []).map((follow) => follow.following_id))
+        setFollowsLoaded(true)
+      } catch (reason) {
+        if (!active) return
+        setErrorMessage(reason, 'Could not load your following list.')
+        setFollowsLoaded(true)
+      }
+    })()
+    return () => { active = false }
+  }, [profile?.id, realMode])
+
+  useEffect(() => {
+    if (!followProfileTarget) return
+    void refreshFollowStats(followProfileTarget.id).catch((reason: unknown) =>
+      setErrorMessage(reason, 'Could not load follower and following counts.'))
+  }, [followProfileTarget?.id, refreshFollowStats])
+
+  useEffect(() => {
     void refreshConfessions()
   }, [refreshConfessions])
 
@@ -954,6 +1046,7 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'post_stars' }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'follows', filter: `follower_id=eq.${profile.id}` }, refresh)
       .subscribe((status) => {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           setError('Feed realtime updates could not be established.')
@@ -1173,6 +1266,30 @@ export default function App() {
     setShowProfileSettings(false)
     setActiveThreadId(null)
     setTab('Profile')
+  }
+
+  async function toggleFollow(target: Profile) {
+    if (!supabase || !realMode || !profile || target.id === profile.id || followBusyId) return
+    const alreadyFollowing = followingIds.includes(target.id)
+    setFollowBusyId(target.id)
+    setError('')
+    try {
+      const { error: followError } = alreadyFollowing
+        ? await supabase.from('follows').delete().eq('follower_id', profile.id).eq('following_id', target.id)
+        : await supabase.from('follows').insert({ follower_id: profile.id, following_id: target.id })
+      if (followError) throw followError
+
+      setFollowingIds((current) => alreadyFollowing
+        ? current.filter((id) => id !== target.id)
+        : current.includes(target.id) ? current : [...current, target.id])
+      await Promise.all([refreshFollowStats(target.id), refreshFollowStats(profile.id)])
+      void refreshFeed()
+      setNotice(alreadyFollowing ? `You unfollowed ${visibleName(target)}.` : `You are now following ${visibleName(target)}.`)
+    } catch (reason) {
+      setErrorMessage(reason, 'Could not update this follow.')
+    } finally {
+      setFollowBusyId(null)
+    }
   }
 
   async function submitConfession(event: FormEvent<HTMLFormElement>) {
@@ -2648,11 +2765,18 @@ export default function App() {
                     {topSearchBusy ? <p className="contact-empty">Searching for an exact match…</p>
                       : topSearchError ? <p className="contact-empty search-error">{topSearchError}</p>
                         : topSearchResult ? (
-                          <button className="contact-row" onClick={() => void openThread(topSearchResult)}>
+                        <div className="contact-row">
+                          <button type="button" className="contact-open" onClick={() => void openThread(topSearchResult)}>
                             <Avatar profile={topSearchResult} size="small" />
                             <span><strong>{topSearchResult.full_name}</strong><small>@{topSearchResult.ghost_id} · {topSearchResult.mood}</small></span>
                             <ArrowUpRight size={16} />
                           </button>
+                          <FollowButton
+                            following={followingIds.includes(topSearchResult.id)}
+                            disabled={!realMode || !followsLoaded || followBusyId !== null}
+                            onClick={() => void toggleFollow(topSearchResult)}
+                          />
+                        </div>
                         ) : <p className="contact-empty">No exact match. Use an exact @username or full phone number with country code.</p>}
                   </div>
                 )}
@@ -2776,7 +2900,7 @@ export default function App() {
           showProfileSettings ? (
             <section className="profile-settings-screen">
               <button type="button" className="profile-back-button" onClick={() => setShowProfileSettings(false)}><ArrowLeft size={15} />Back to timeline</button>
-              <ProfilePage profile={profile} updateProfile={updateProfile} signOut={signOut} notificationPermission={notificationPermission} requestNotifications={requestNotifications} onEdit={() => {
+              <ProfilePage profile={profile} followers={followStats[profile.id]?.followers ?? 0} following={followStats[profile.id]?.following ?? 0} updateProfile={updateProfile} signOut={signOut} notificationPermission={notificationPermission} requestNotifications={requestNotifications} onEdit={() => {
                 setDisplayName(profile.full_name)
                 setGhostId(profile.ghost_id)
                 setAvatarUrl(profile.avatar_url)
@@ -2791,7 +2915,18 @@ export default function App() {
                   <h2>{activeProfile.full_name}</h2>
                   <span>@{activeProfile.ghost_id}</span>
                   <small>{profilePosts.length} {profilePosts.length === 1 ? 'post' : 'posts'}</small>
+                  <div className="profile-follow-stats" aria-label="Follower and following counts">
+                    <span><strong>{followStats[activeProfile.id]?.followers ?? 0}</strong> Followers</span>
+                    <span><strong>{followStats[activeProfile.id]?.following ?? 0}</strong> Following</span>
+                  </div>
                 </div>
+                {activeProfile.id !== profile.id && (
+                  <FollowButton
+                    following={followingIds.includes(activeProfile.id)}
+                    disabled={!realMode || !followsLoaded || followBusyId !== null}
+                    onClick={() => void toggleFollow(activeProfile)}
+                  />
+                )}
                 {activeProfile.id === profile.id && (
                   <>
                     <button type="button" className="notification-enable-button profile-notification-button" aria-label="Enable browser notifications" title="Enable browser notifications" onClick={() => void requestNotifications()} disabled={notificationPermission !== 'default'}>
@@ -2888,7 +3023,14 @@ export default function App() {
 
                 {feedLoading && !feedPosts.length && <div className="feed-empty"><span className="feed-loading-dot" />Loading your feed…</div>}
                 {!feedLoading && feedLoaded && feedPosts.length === 0 && (
-                  <div className="feed-empty"><Newspaper size={25} /><strong>Your feed starts here</strong><span>Share a thought or photo with your community.</span></div>
+                  <div className="feed-empty">
+                    <Newspaper size={25} />
+                    {followingIds.length === 0 ? (
+                      <><strong>Your feed is quiet.</strong><span>Search for friends by @username or phone number and follow them to see their posts.</span></>
+                    ) : (
+                      <><strong>No posts from your people yet.</strong><span>Posts from people you follow will appear here.</span></>
+                    )}
+                  </div>
                 )}
                 <div className="feed-post-list">
                   {feedPosts.map((post) => (
@@ -3130,7 +3272,14 @@ export default function App() {
                 {newChatSearch.trim() && newChatSearchBusy && <p className="contact-empty">Searching for an exact match…</p>}
                 {newChatSearch.trim() && !newChatSearchBusy && newChatSearchError && <p className="contact-empty search-error">{newChatSearchError}</p>}
                 {newChatSearch.trim() && !newChatSearchBusy && !newChatSearchError && newChatSearchResult && (
-                  <button className="contact-row" onClick={() => void openThread(newChatSearchResult)}><Avatar profile={newChatSearchResult} size="small" /><span><strong>{newChatSearchResult.full_name}</strong><small>@{newChatSearchResult.ghost_id} · {newChatSearchResult.mood}</small></span><ArrowUpRight size={16} /></button>
+                  <div className="contact-row">
+                    <button type="button" className="contact-open" onClick={() => void openThread(newChatSearchResult)}><Avatar profile={newChatSearchResult} size="small" /><span><strong>{newChatSearchResult.full_name}</strong><small>@{newChatSearchResult.ghost_id} · {newChatSearchResult.mood}</small></span><ArrowUpRight size={16} /></button>
+                    <FollowButton
+                      following={followingIds.includes(newChatSearchResult.id)}
+                      disabled={!realMode || !followsLoaded || followBusyId !== null}
+                      onClick={() => void toggleFollow(newChatSearchResult)}
+                    />
+                  </div>
                 )}
                 {newChatSearch.trim() && !newChatSearchBusy && !newChatSearchError && !newChatSearchResult && <p className="contact-empty">No exact match found. Check the username or phone number.</p>}
               </div>
@@ -3157,6 +3306,17 @@ export default function App() {
                 <Avatar profile={activeThread.peer} size="large" />
                 <div><strong>{activeThread.peer.full_name}</strong><span>@{activeThread.peer.ghost_id}</span><small>{activeThread.peer.mood}</small></div>
               </div>
+              <div className="profile-follow-stats peer-follow-stats" aria-label="Follower and following counts">
+                <span><strong>{followStats[activeThread.peer.id]?.followers ?? 0}</strong> Followers</span>
+                <span><strong>{followStats[activeThread.peer.id]?.following ?? 0}</strong> Following</span>
+              </div>
+              {activeThread.peer.id !== profile.id && (
+                <FollowButton
+                  following={followingIds.includes(activeThread.peer.id)}
+                  disabled={!realMode || !followsLoaded || followBusyId !== null}
+                  onClick={() => void toggleFollow(activeThread.peer)}
+                />
+              )}
             </section>
           </div>
         )}
