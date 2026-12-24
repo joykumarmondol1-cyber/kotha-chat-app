@@ -3,7 +3,7 @@ import {
   Archive, ArrowLeft, ArrowUpRight, Bell, BellOff, Camera, Check, CheckCheck, CheckSquare,
   ChevronDown, ChevronLeft, Ghost, Home as HomeIcon, Image, ImagePlus, Lock, LockKeyhole, MessageCircle, MessageSquare, Mic, MicOff, Newspaper, Pause, Play,
   MoreHorizontal, MoreVertical, Palette, Phone, PhoneCall, PhoneOff, Repeat2, Rocket, Search, Send, Settings,
-  Shield, ShieldCheck, Sparkles, Star, ThumbsUp, Trash2, User, UserRound, Users, Video, VideoOff, X,
+  Shield, ShieldCheck, Sparkles, Star, ThumbsUp, Trash2, User, UserRound, Users, Video, VideoOff, Volume2, X,
 } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { createDemoThread, moodLabel, newDemoMessage, readDemoData, saveDemoData } from './lib/demo'
@@ -352,6 +352,10 @@ export default function App() {
   const [chatWallpapers, setChatWallpapers] = useState<Record<string, ChatWallpaper>>({})
   const [fullscreenMedia, setFullscreenMedia] = useState<{ kind: 'image' | 'video'; src: string } | null>(null)
   const [showCallOptions, setShowCallOptions] = useState(false)
+  const [callMinimized, setCallMinimized] = useState(false)
+  const [callElapsed, setCallElapsed] = useState(0)
+  const [callStartedAt, setCallStartedAt] = useState<number | null>(null)
+  const [speakerOn, setSpeakerOn] = useState(true)
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   const [startingPhoneCall, setStartingPhoneCall] = useState(false)
   const [sendingVoiceMessage, setSendingVoiceMessage] = useState(false)
@@ -406,6 +410,8 @@ export default function App() {
   const newChatSearchRequest = useRef(0)
   const chatEnd = useRef<HTMLDivElement>(null)
   const localVideo = useRef<HTMLVideoElement>(null)
+  const miniLocalVideo = useRef<HTMLVideoElement>(null)
+  const miniRemoteVideo = useRef<HTMLVideoElement>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
   const audioUnlockedRef = useRef(false)
   const activeThreadIdRef = useRef(activeThreadId)
@@ -1266,7 +1272,7 @@ export default function App() {
     setActiveThreadId(thread.id)
     setTab('Chats')
   }, [])
-  const { call, startCall, answerCall, declineCall, hangUp, toggleMute, toggleVideo, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio } = useVoiceCall({
+  const { call, startCall, answerCall, declineCall, hangUp, toggleMute, toggleVideo, flipCamera, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio } = useVoiceCall({
     userId: profile?.id ?? '',
     threads,
     enabled: realMode && Boolean(profile && !profile.is_demo),
@@ -1274,6 +1280,44 @@ export default function App() {
     onIncoming: focusIncomingCall,
     onNotice: setNotice,
   })
+
+  useEffect(() => {
+    if (!call) {
+      setCallMinimized(false)
+      setCallStartedAt(null)
+      setCallElapsed(0)
+      return
+    }
+    if (call.status === 'connected' && callStartedAt === null) setCallStartedAt(Date.now())
+  }, [call, callStartedAt])
+
+  useEffect(() => {
+    if (!callStartedAt) return
+    const update = () => setCallElapsed(Math.max(0, Math.floor((Date.now() - callStartedAt) / 1000)))
+    update()
+    const timer = window.setInterval(update, 1000)
+    return () => window.clearInterval(timer)
+  }, [callStartedAt])
+
+  useEffect(() => {
+    for (const video of [localVideo.current, miniLocalVideo.current]) {
+      if (video) video.srcObject = localStream
+    }
+  }, [localStream, callMinimized, call])
+
+  useEffect(() => {
+    for (const video of [remoteVideo.current, miniRemoteVideo.current]) {
+      if (video && remoteStream) {
+        video.srcObject = remoteStream
+        void video.play().catch(() => undefined)
+      }
+    }
+  }, [remoteStream, callMinimized, call])
+
+  useEffect(() => {
+    if (!remoteAudio.current) return
+    remoteAudio.current.volume = speakerOn ? 1 : 0.55
+  }, [speakerOn, call])
 
   useEffect(() => {
     if (!call || call.direction !== 'incoming' || call.status !== 'ringing') return
@@ -2982,34 +3026,76 @@ export default function App() {
             </section>
           </div>
         )}
-        {call && (
-          <div className="modal-backdrop call-backdrop">
-            <section className={`call-modal ${call.media === 'video' ? 'video-call-modal' : ''}`} role="dialog" aria-modal="true" aria-labelledby="active-call-title">
-              {call.media === 'video' ? (
-                <div className="video-call-stage">
-                  {remoteStream ? <video ref={remoteVideo} className="remote-call-video" autoPlay playsInline aria-label="Remote video" /> : <div className="video-call-placeholder"><Avatar profile={call.thread.peer} size="large" /></div>}
-                  {localStream && <video ref={localVideo} className="local-call-video" muted autoPlay playsInline aria-label="Your camera preview" />}
+        {call && !callMinimized && (
+          <div className={`call-backdrop messenger-call ${call.media === 'video' ? 'messenger-video-call' : 'messenger-audio-call'}`}>
+            {call.media === 'video' && (
+              <>
+                {remoteStream
+                  ? <video ref={remoteVideo} className="messenger-remote-video" autoPlay playsInline aria-label="Remote video" />
+                  : <div className="messenger-video-placeholder"><Avatar profile={call.thread.peer} size="large" /></div>}
+                <div className="messenger-call-top">
+                  <div><h2 id="active-call-title">{visibleName(call.thread.peer)}</h2><span>@{call.thread.peer.ghost_id} · {call.status === 'connected' ? formatDuration(callElapsed) : call.status === 'ringing' ? 'Incoming video call' : 'Connecting…'}</span></div>
                 </div>
-              ) : <Avatar profile={call.thread.peer} size="large" />}
-              <span className="section-kicker">{call.direction === 'incoming' ? `INCOMING ${call.media === 'video' ? 'VIDEO' : 'VOICE'} CALL` : `KOTHA ${call.media === 'video' ? 'VIDEO' : 'VOICE'} CALL`}</span>
-              <h2 id="active-call-title">{visibleName(call.thread.peer)}</h2>
-              <p>{call.status === 'ringing' ? 'is calling you…' : call.status === 'calling' ? 'Calling…' : call.status === 'connected' ? 'Connected' : 'Connecting…'}</p>
-              {call.media === 'audio' && <audio ref={remoteAudio} autoPlay playsInline />}
-              {audioNeedsTap && <button className="enable-call-audio" onClick={() => void enableRemoteAudio()}>Tap to enable call audio</button>}
-              {call.direction === 'incoming' && call.status === 'ringing' ? (
-                <div className="call-actions incoming-call-actions">
-                  <button className="call-action decline" aria-label="Decline call" onClick={() => void declineCall()}><PhoneOff size={19} /><span>Decline</span></button>
-                  <button className="call-action answer" aria-label="Accept call" onClick={() => void answerCall()}><PhoneCall size={19} /><span>Accept</span></button>
+                {localStream && <video ref={localVideo} className="messenger-local-video" muted autoPlay playsInline aria-label="Your camera preview" />}
+              </>
+            )}
+            {call.media === 'audio' && (
+              <div className="messenger-audio-stage">
+                <div className="messenger-avatar-ring">
+                  <div className="messenger-pulse-ring" />
+                  <Avatar profile={call.thread.peer} size="large" />
                 </div>
-              ) : (
-                <div className="call-actions">
-                  <button className={`call-action mute ${call.muted ? 'muted' : ''}`} aria-label={call.muted ? 'Unmute microphone' : 'Mute microphone'} onClick={toggleMute}>{call.muted ? <MicOff size={20} /> : <Mic size={20} />}</button>
-                  {call.media === 'video' && <button className={`call-action video ${call.videoMuted ? 'muted' : ''}`} aria-label={call.videoMuted ? 'Turn camera on' : 'Turn camera off'} onClick={toggleVideo}>{call.videoMuted ? <VideoOff size={20} /> : <Video size={20} />}</button>}
-                  <button className="call-action decline" aria-label="End call" onClick={() => void hangUp()}><PhoneOff size={20} /></button>
-                </div>
-              )}
-            </section>
+                <h2 id="active-call-title">{call.thread.peer.full_name || visibleName(call.thread.peer)}</h2>
+                <p className="messenger-username">@{call.thread.peer.ghost_id}</p>
+                <p className="messenger-call-status">{call.status === 'connected' ? formatDuration(callElapsed) : call.status === 'ringing' ? 'Incoming voice call…' : call.status === 'calling' ? 'Calling…' : 'Connecting…'}</p>
+              </div>
+            )}
+            {call.media === 'audio' && <audio ref={remoteAudio} autoPlay playsInline />}
+            {audioNeedsTap && <button className="enable-call-audio" onClick={() => void enableRemoteAudio()}>Tap to enable call audio</button>}
+            {call.direction === 'incoming' && call.status === 'ringing' ? (
+              <div className="messenger-call-actions incoming-call-actions">
+                <button className="messenger-call-action decline" aria-label="Decline call" onClick={() => void declineCall()}><PhoneOff size={22} /><span>Decline</span></button>
+                <button className="messenger-call-action answer" aria-label="Accept call" onClick={() => void answerCall()}><PhoneCall size={22} /><span>Accept</span></button>
+              </div>
+            ) : (
+              <div className="messenger-call-actions">
+                {call.media === 'video' && (
+                  <>
+                    <button className={`messenger-call-action ${call.videoMuted ? 'muted' : ''}`} aria-label={call.videoMuted ? 'Turn camera on' : 'Turn camera off'} onClick={toggleVideo}>{call.videoMuted ? <VideoOff size={21} /> : <Video size={21} />}<span>Camera</span></button>
+                    <button className="messenger-call-action" aria-label="Flip camera" onClick={() => void flipCamera()}><Repeat2 size={21} /><span>Flip</span></button>
+                  </>
+                )}
+                {call.media === 'audio' && (
+                  <button className={`messenger-call-action ${speakerOn ? '' : 'muted'}`} aria-label={speakerOn ? 'Use normal speaker' : 'Use speaker'} onClick={() => setSpeakerOn((value) => !value)}><Volume2 size={21} /><span>Speaker</span></button>
+                )}
+                <button className={`messenger-call-action ${call.muted ? 'muted' : ''}`} aria-label={call.muted ? 'Unmute microphone' : 'Mute microphone'} onClick={toggleMute}>{call.muted ? <MicOff size={21} /> : <Mic size={21} />}<span>Mute</span></button>
+                <button className="messenger-call-action minimize" aria-label="Minimize call" onClick={() => setCallMinimized(true)}><ChevronDown size={23} /><span>Minimize</span></button>
+                <button className="messenger-call-action decline" aria-label="End call" onClick={() => void hangUp()}><PhoneOff size={22} /><span>End</span></button>
+              </div>
+            )}
           </div>
+        )}
+        {call && callMinimized && (
+          <button type="button" className={`floating-call-pill ${call.media === 'video' ? 'floating-video-call' : 'floating-audio-call'}`} aria-label="Restore call" onClick={() => setCallMinimized(false)}>
+            {call.media === 'video' ? (
+              <>
+                {remoteStream
+                  ? <video ref={miniRemoteVideo} className="floating-call-preview" autoPlay playsInline muted aria-label="Minimized remote video" />
+                  : <span className="floating-call-avatar"><Avatar profile={call.thread.peer} size="small" /></span>}
+                {localStream && <video ref={miniLocalVideo} className="floating-self-preview" muted autoPlay playsInline aria-label="Minimized self preview" />}
+              </>
+            ) : (
+              <span className="floating-call-avatar"><Avatar profile={call.thread.peer} size="small" /><i /></span>
+            )}
+            <span className="floating-call-copy">
+              <strong>{call.thread.peer.full_name || visibleName(call.thread.peer)}</strong>
+              <small>{call.status === 'connected' ? formatDuration(callElapsed) : call.status === 'ringing' ? 'Incoming call' : 'Connecting…'}</small>
+            </span>
+            <span className="floating-call-controls" onClick={(event) => event.stopPropagation()}>
+              <span role="button" tabIndex={0} className={`floating-mini-action ${call.muted ? 'muted' : ''}`} aria-label={call.muted ? 'Unmute microphone' : 'Mute microphone'} onClick={toggleMute} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') toggleMute() }}>{call.muted ? <MicOff size={16} /> : <Mic size={16} />}</span>
+              <span role="button" tabIndex={0} className="floating-mini-action end" aria-label="End call" onClick={() => void hangUp()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') void hangUp() }}><PhoneOff size={16} /></span>
+            </span>
+          </button>
         )}
       </section>
       <span className="desktop-caption"><ShieldCheck size={13} /> A quieter kind of connection.</span>

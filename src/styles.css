@@ -522,7 +522,48 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .media-lightbox-content video { width: 100%; }
 .media-lightbox-close { position: absolute; z-index: 1; top: 0; right: 0; display: grid; width: 40px; height: 40px; place-items: center; border: 1px solid #ffffff40; border-radius: 50%; color: #fff; background: #181824b8; cursor: pointer; }
 .media-lightbox-close:hover { background: #313146; }
-.call-backdrop { z-index: 8; align-items: center; padding: 20px; }
+.call-backdrop { z-index: 30; align-items: center; padding: 20px; }
+.messenger-call { position: fixed; inset: 0; display: flex; overflow: hidden; align-items: center; justify-content: center; color: #fff; background: radial-gradient(circle at 50% 20%, #343b68 0, #17182e 48%, #090a16 100%); backdrop-filter: blur(18px); }
+.messenger-call::before { position: absolute; inset: 0; background: linear-gradient(145deg, #6268dc12, transparent 42%, #ff7da51c); content: ''; pointer-events: none; }
+.messenger-audio-stage { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; margin-bottom: 118px; text-align: center; }
+.messenger-avatar-ring { position: relative; display: grid; width: 178px; height: 178px; margin-bottom: 26px; place-items: center; border-radius: 50%; }
+.messenger-avatar-ring .avatar { width: 132px; height: 132px; flex-basis: 132px; border: 3px solid #ffffffbf; border-radius: 50%; background: #4a4d78; font-size: 28px; box-shadow: 0 18px 55px #0005; }
+.messenger-avatar-ring .avatar img { border-radius: 50%; }
+.messenger-pulse-ring { position: absolute; inset: 0; border: 2px solid #8e93ff78; border-radius: 50%; box-shadow: 0 0 0 10px #7f84ff12, 0 0 36px #777aff55; animation: messenger-pulse 2.2s ease-in-out infinite; }
+.messenger-audio-stage h2 { margin: 0; font-family: Manrope, sans-serif; font-size: 28px; font-weight: 750; letter-spacing: -.055em; }
+.messenger-username { margin: 7px 0 0; color: #c7c9df; font-size: 13px; }
+.messenger-call-status { margin: 12px 0 0; color: #f1f1fa; font-size: 16px; font-weight: 650; letter-spacing: .08em; }
+.messenger-video-call { display: block; background: #090a12; }
+.messenger-remote-video, .messenger-video-placeholder { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.messenger-video-placeholder { display: grid; place-items: center; background: radial-gradient(circle at 50% 35%, #343a70, #121326 70%); }
+.messenger-call-top { position: absolute; z-index: 3; top: max(24px, env(safe-area-inset-top)); right: 24px; left: 24px; display: flex; justify-content: center; text-align: center; text-shadow: 0 2px 10px #000a; }
+.messenger-call-top h2 { margin: 0; font-size: 18px; }
+.messenger-call-top span { display: block; margin-top: 5px; color: #dfe1ef; font-size: 11px; }
+.messenger-local-video { position: absolute; z-index: 3; right: max(18px, env(safe-area-inset-right)); bottom: 140px; width: 118px; height: 168px; border: 2px solid #ffffffa6; border-radius: 18px; background: #25263b; object-fit: cover; box-shadow: 0 12px 32px #0008; }
+.messenger-call-actions { position: absolute; z-index: 4; right: 20px; bottom: max(28px, env(safe-area-inset-bottom)); left: 20px; display: flex; align-items: flex-end; justify-content: center; gap: clamp(8px, 3vw, 16px); }
+.messenger-call-action { display: flex; width: 58px; min-height: 58px; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 6px 2px; border: 1px solid #ffffff24; border-radius: 50%; color: #fff; background: #ffffff24; box-shadow: 0 8px 22px #0003; backdrop-filter: blur(12px); cursor: pointer; }
+.messenger-call-action span { max-width: 58px; overflow: hidden; font-size: 8px; font-weight: 700; text-overflow: ellipsis; }
+.messenger-call-action.muted { color: #fff; background: #7a7d98cc; }
+.messenger-call-action.minimize { background: #ffffff35; }
+.messenger-call-action.decline, .messenger-call-action.answer { width: 64px; height: 64px; min-height: 64px; border-radius: 50%; }
+.messenger-call-action.decline { background: #ef4f62; }
+.messenger-call-action.answer { background: #49b98a; }
+.messenger-call-actions.incoming-call-actions { align-items: center; gap: 54px; }
+.floating-call-pill { position: fixed; z-index: 31; top: max(18px, env(safe-area-inset-top)); right: 18px; display: flex; width: 268px; min-height: 68px; align-items: center; gap: 9px; padding: 7px; border: 1px solid #ffffff30; border-radius: 22px; color: #fff; background: linear-gradient(135deg, #25294bd9, #151728ed); box-shadow: 0 14px 38px #090a1b66; backdrop-filter: blur(16px); cursor: pointer; }
+.floating-audio-call { width: 244px; }
+.floating-call-preview { width: 74px; height: 54px; flex: 0 0 74px; border-radius: 15px; background: #24263b; object-fit: cover; }
+.floating-self-preview { position: absolute; right: 7px; bottom: 7px; width: 32px; height: 44px; border: 1px solid #fff; border-radius: 8px; background: #25263b; object-fit: cover; }
+.floating-call-avatar { position: relative; display: grid; width: 54px; height: 54px; flex: 0 0 54px; place-items: center; }
+.floating-call-avatar .avatar { width: 54px; height: 54px; flex-basis: 54px; }
+.floating-call-avatar i { position: absolute; right: 1px; bottom: 3px; width: 11px; height: 11px; border: 2px solid #20233d; border-radius: 50%; background: #55cf91; }
+.floating-call-copy { display: block; min-width: 0; flex: 1; text-align: left; }
+.floating-call-copy strong, .floating-call-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.floating-call-copy strong { font-size: 11px; }
+.floating-call-copy small { margin-top: 4px; color: #cfd1df; font-size: 9px; }
+.floating-call-controls { display: flex; gap: 5px; }
+.floating-mini-action { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 50%; color: #fff; background: #ffffff21; }
+.floating-mini-action.muted { background: #777a92; }
+.floating-mini-action.end { background: #e65364; }
 .call-modal { display: flex; width: min(100%, 340px); flex-direction: column; align-items: center; padding: 30px 24px 24px; border: 1px solid #eeeef4; border-radius: 23px; background: #fff; box-shadow: 0 18px 60px #27283d2e; text-align: center; }
 .video-call-modal { width: min(100%, 420px); padding: 22px; }
 .video-call-stage { position: relative; width: 100%; height: min(48vh, 300px); min-height: 190px; overflow: hidden; margin-bottom: 17px; border-radius: 17px; background: #25263b; }
@@ -536,6 +577,7 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .incoming-call-actions { gap: 18px; }
 .incoming-call-actions .call-action { display: flex; width: 75px; height: 66px; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border-radius: 17px; font-size: 8px; font-weight: 750; }
 .enable-call-audio { margin-top: 16px; padding: 8px 12px; border: 1px solid #e8e8f4; border-radius: 9px; color: var(--purple); background: #fafaff; font-size: 9px; font-weight: 600; cursor: pointer; }
+.messenger-call > .enable-call-audio { position: absolute; z-index: 5; bottom: 112px; margin: 0; border-color: #ffffff33; color: #fff; background: #ffffff20; }
 .call-action { display: grid; width: 52px; height: 52px; place-items: center; border: 0; border-radius: 50%; color: #fff; cursor: pointer; }
 .call-action.answer { background: #59b88d; }
 .call-action.decline { background: #e85c69; }
@@ -548,6 +590,7 @@ button:disabled { cursor: not-allowed; opacity: .7; }
 .desktop-caption svg { color: #7779da; }
 
 @keyframes pulse { 50% { opacity: .35; } }
+@keyframes messenger-pulse { 0%, 100% { transform: scale(.96); opacity: .78; } 50% { transform: scale(1.05); opacity: 1; } }
 @keyframes banner-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
 
 @media (max-width: 520px) {
@@ -569,6 +612,17 @@ button:disabled { cursor: not-allowed; opacity: .7; }
   .desktop-caption { display: none; }
   .modal-backdrop { position: fixed; }
   .new-chat-modal { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
+  .messenger-audio-stage { margin-bottom: 125px; }
+  .messenger-avatar-ring { width: 156px; height: 156px; margin-bottom: 22px; }
+  .messenger-avatar-ring .avatar { width: 116px; height: 116px; flex-basis: 116px; }
+  .messenger-audio-stage h2 { font-size: 25px; }
+  .messenger-call-actions { right: 12px; left: 12px; gap: 7px; }
+  .messenger-call-action { width: 54px; min-height: 54px; }
+  .messenger-video-call .messenger-call-action { width: 50px; min-height: 50px; }
+  .messenger-call-action.decline, .messenger-call-action.answer { width: 62px; height: 62px; min-height: 62px; }
+  .messenger-local-video { right: 14px; bottom: 132px; width: 96px; height: 136px; }
+  .floating-call-pill { top: max(12px, env(safe-area-inset-top)); right: 10px; width: 258px; }
+  .floating-audio-call { width: 236px; }
 }
 
 @media (max-height: 680px) and (min-width: 521px) {
