@@ -325,7 +325,40 @@ function getErrorMessage(reason: unknown, fallback: string) {
   return fallback
 }
 
+const KOTHA_CACHE_KEY = 'kotha_offline_cache_v1'
+
+function readLocalCache(): { profile: Profile | null; threads: Thread[]; tab: Tab } | null {
+  try {
+    const raw = localStorage.getItem(KOTHA_CACHE_KEY)
+    if (!raw) return null
+    return JSON.parse(raw) as { profile: Profile | null; threads: Thread[]; tab: Tab }
+  } catch (err) {
+    console.warn('[Kotha Cache] Could not read localStorage cache:', err)
+    return null
+  }
+}
+
+function saveLocalCache(data: { profile: Profile | null; threads: Thread[]; tab: Tab }) {
+  try {
+    localStorage.setItem(KOTHA_CACHE_KEY, JSON.stringify(data))
+  } catch (err) {
+    console.warn('[Kotha Cache] Could not save localStorage cache:', err)
+  }
+}
+
+  const cachedData = useMemo(() => readLocalCache(), [])
+
 export default function App() {
+  const [screen, setScreen] = useState<Screen>(
+    cachedData?.profile?.full_name ? 'app' : cachedData?.profile ? 'setup' : savedProfileComplete ? 'app' : seedDemo.currentProfile ? 'setup' : 'login'
+  )
+  const [tab, setTab] = useState<Tab>(cachedData?.tab ?? 'Home')
+  const [profile, setProfile] = useState<Profile | null>(cachedData?.profile ?? seedDemo.currentProfile)
+  const [threads, setThreads] = useState<Thread[]>(cachedData?.threads ?? seedDemo.threads)
+  const [contacts, setContacts] = useState<Profile[]>(seedDemo.profiles)
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
+  const [demoMode, setDemoMode] = useState(!isSupabaseConfigured || Boolean(cachedData?.profile) || Boolean(seedDemo.currentProfile))
+
   const [demoData, setDemoData] = useState<DemoData>(seedDemo)
   const [screen, setScreen] = useState<Screen>(savedProfileComplete ? 'app' : seedDemo.currentProfile ? 'setup' : 'login')
   const [tab, setTab] = useState<Tab>('Home')
