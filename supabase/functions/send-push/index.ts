@@ -13,10 +13,7 @@ Deno.serve(async (req) => {
 
   try {
     const payload = await req.json()
-    console.log('[send-push] Received webhook payload:', JSON.stringify(payload))
-
-    // Supabase Database Webhook structure for INSERT
-    // payload = { type: 'INSERT', table: 'messages', record: { id, conversation_id, sender_id, body, ... }, schema: 'public', ... }
+    // Supabase Database Webhook structure for INSERT.
     const record = payload?.record
     if (!record || !record.sender_id || !record.conversation_id) {
       return new Response(JSON.stringify({ message: 'Invalid or missing message record' }), {
@@ -105,7 +102,7 @@ Deno.serve(async (req) => {
         await webpush.sendNotification(pushSub, notificationPayload)
         deliveredCount++
       } catch (err: any) {
-        console.error(`[send-push] Failed to send push to endpoint ${sub.endpoint}:`, err)
+        console.error(`[send-push] Failed to send push for subscription ${sub.id}:`, err)
         // If subscription is expired or invalid (404/410), delete it from database
         if (err?.statusCode === 404 || err?.statusCode === 410) {
           await supabase

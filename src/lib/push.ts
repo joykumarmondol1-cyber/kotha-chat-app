@@ -13,72 +13,50 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return outputArray as Uint8Array<ArrayBuffer>
 }
 
-export async function registerPushNotifications(): Promise<PushSubscription | null> {
-  console.log('[Kotha Push] Starting registerPushNotifications()...')
+let registrationInFlight: Promise<PushSubscription | null> | null = null
 
+export function registerPushNotifications(): Promise<PushSubscription | null> {
+  if (!registrationInFlight) {
+    registrationInFlight = registerPushSubscription().finally(() => {
+      registrationInFlight = null
+    })
+  }
+  return registrationInFlight
+}
+
+async function registerPushSubscription(): Promise<PushSubscription | null> {
   const permission = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
-  console.log('[Kotha Push] Notification.permission status:', permission)
-
   if (permission !== 'granted') {
-    console.warn('[Kotha Push] Notification permission is not granted (current:', permission, '); skipping push subscription.')
     return null
   }
 
   if (!isSupabaseConfigured || !supabase) {
-    console.error('[Kotha Push] Supabase is not configured.')
     return null
   }
 
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    console.error('[Kotha Push] Push messaging or serviceWorker is not supported in this browser.')
     return null
   }
 
   const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY
-  console.log('[Kotha Push] VITE_VAPID_PUBLIC_KEY present:', Boolean(vapidPublicKey), vapidPublicKey ? `(len: ${vapidPublicKey.length})` : '')
   if (!vapidPublicKey) {
-    console.error('[Kotha Push] VITE_VAPID_PUBLIC_KEY is not set in environment variables.')
     return null
   }
 
   try {
-    console.log('[Kotha Push] Fetching service worker registration...')
-    let registration = await navigator.serviceWorker.getRegistration()
-    if (!registration) {
-      console.log('[Kotha Push] No active service worker registration found. Registering /sw.js...')
-      registration = await navigator.serviceWorker.register('/sw.js')
-    }
-    console.log('[Kotha Push] Waiting for serviceWorker.ready...')
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+    if (sessionError) throw sessionError
+    if (!session?.user) throw new Error('Sign in before enabling push notifications.')
+
+    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' })
     await navigator.serviceWorker.ready
-    console.log('[Kotha Push] Service worker is ready.')
-
-    console.log('[Kotha Push] Checking for existing push subscription...')
-    const existingSubscription = await registration.pushManager.getSubscription()
-
-    let subscription = existingSubscription
-    if (subscription) {
-      console.log('[Kotha Push] Found existing push subscription:', subscription.endpoint)
-    } else {
-      console.log('[Kotha Push] No existing push subscription found. Subscribing via pushManager...')
-      const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey)
+    let subscription = await registration.pushManager.getSubscription()
+    if (!subscription) {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey,
+        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
       })
-      console.log('[Kotha Push] Successfully subscribed to push manager:', subscription.endpoint)
     }
-
-    console.log('[Kotha Push] Fetching Supabase auth session...')
-    const { data: { session }, error: sessionError } = await supabase.auth.getSession()
-    if (sessionError) {
-      console.error('[Kotha Push] Error getting Supabase auth session:', sessionError)
-    }
-
-    if (!session?.user) {
-      console.error('[Kotha Push] User not authenticated; skipping push subscription sync to Supabase.')
-      return subscription
-    }
-    console.log('[Kotha Push] Authenticated user found:', session.user.id)
 
     const json = subscription.toJSON()
     const endpoint = json.endpoint
@@ -86,11 +64,9 @@ export async function registerPushNotifications(): Promise<PushSubscription | nu
     const auth = json.keys?.auth
 
     if (!endpoint || !p256dh || !auth) {
-      console.error('[Kotha Push] Invalid push subscription keys received:', json)
-      return subscription
+      throw new Error('The browser returned an incomplete push subscription.')
     }
 
-    console.log('[Kotha Push] Upserting push subscription to Supabase push_subscriptions table...')
     const { error } = await supabase
       .from('push_subscriptions')
       .upsert(
@@ -103,15 +79,11 @@ export async function registerPushNotifications(): Promise<PushSubscription | nu
         { onConflict: 'endpoint' }
       )
 
-    if (error) {
-      console.error('[Kotha Push] Failed to upsert push subscription to Supabase:', error)
-    } else {
-      console.log('[Kotha Push] Push subscription successfully registered and synced to Supabase.')
-    }
+    if (error) throw error
 
     return subscription
   } catch (err) {
-    console.error('[Kotha Push] Error registering push notifications:', err)
+    console.error('[Kotha Push] Could not register or save the push subscription:', err)
     return null
   }
 }

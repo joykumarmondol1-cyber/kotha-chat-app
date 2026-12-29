@@ -17,46 +17,52 @@ self.addEventListener('push', (event) => {
   let data = {}
   try {
     if (event.data) {
-      data = event.data.json()
+      const payload = event.data.json()
+      if (payload && typeof payload === 'object') data = payload
     }
   } catch (err) {
     console.error('[Kotha SW] Failed to parse push payload:', err)
   }
 
-  const title = data.title || 'Kotha Notification'
+  const title = typeof data.title === 'string' && data.title ? data.title : 'Kotha Notification'
+  const conversationId = typeof data.conversationId === 'string' ? data.conversationId : null
+  const icon = typeof data.icon === 'string' && data.icon ? data.icon : '/kotha.svg'
   const options = {
-    body: data.body || '',
-    icon: data.icon || '/kotha.svg',
-    badge: data.icon || '/kotha.svg',
+    body: typeof data.body === 'string' ? data.body : '',
+    icon,
+    badge: icon,
     vibrate: [200, 100, 200],
-    renotify: true,
-    tag: data.conversationId || 'kotha-msg',
+    tag: conversationId || 'kotha-msg',
     requireInteraction: false,
     data: {
-      conversationId: data.conversationId,
+      conversationId,
     },
   }
 
-  event.waitUntil(
-    self.registration.showNotification(title, options)
-  )
+  event.waitUntil(self.registration.showNotification(title, options))
 })
 
 self.addEventListener('notificationclick', (event) => {
   const conversationId = event.notification.data?.conversationId
   event.notification.close()
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      const target = clients.find((client) => 'focus' in client)
-      if (target) {
-        return target.focus().then((focusedClient) => {
-          focusedClient.postMessage({ type: 'kotha-open-chat', conversationId })
-        })
+
+  const url = new URL('/', self.location.origin)
+  if (typeof conversationId === 'string') url.searchParams.set('openChat', conversationId)
+
+  event.waitUntil((async () => {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    const target = clients.find((client) => new URL(client.url).origin === self.location.origin)
+    if (target) {
+      try {
+        await target.focus()
+        target.postMessage({ type: 'kotha-open-chat', conversationId })
+        return
+      } catch (err) {
+        console.warn('[Kotha SW] Could not focus the existing app window; opening a new one.', err)
       }
-      const url = new URL(conversationId ? `/?openChat=${encodeURIComponent(conversationId)}` : '/', self.location.origin)
-      return self.clients.openWindow(url.href)
-    }),
-  )
+    }
+    await self.clients.openWindow(url.href)
+  })())
 })
 
 self.addEventListener('fetch', (event) => {
