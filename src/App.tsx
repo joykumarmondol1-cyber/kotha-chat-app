@@ -1414,6 +1414,13 @@ export default function App() {
     setTab('Chats')
   }, [])
   useEffect(() => {
+    console.log('[Kotha App] Push registration effect triggered. realMode:', realMode, 'profileId:', profile?.id, 'notificationPermission:', notificationPermission)
+    if (realMode && profile && notificationPermission === 'granted') {
+      console.log('[Kotha App] Conditions met for push registration. Calling registerPushNotifications()...')
+      void registerPushNotifications()
+    }
+  }, [realMode, profile, notificationPermission])
+  useEffect(() => {
     if (realMode && profile && notificationPermission === 'granted') {
       void registerPushNotifications()
     }
