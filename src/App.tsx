@@ -13,6 +13,7 @@ import { createUuid } from './lib/uuid'
 import { type DemoData, type Message, type Profile, type Thread } from './lib/types'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import ProfilePage from './components/ProfilePage'
+import { registerPushNotifications } from './lib/push'
 import { Avatar, Brand, Toggle } from './components/ui'
 
 type Screen = 'login' | 'otp' | 'setup' | 'app'
@@ -1412,6 +1413,12 @@ export default function App() {
     setActiveThreadId(thread.id)
     setTab('Chats')
   }, [])
+  useEffect(() => {
+    if (realMode && profile && notificationPermission === 'granted') {
+      void registerPushNotifications()
+    }
+  }, [realMode, profile, notificationPermission])
+
   const { call, startCall, answerCall, declineCall, hangUp, retryCall, toggleMute, toggleVideo, flipCamera, facingMode, remoteAudio, remoteVideo, localStream, remoteStream, audioNeedsTap, enableRemoteAudio } = useVoiceCall({
     userId: profile?.id ?? '',
     threads,

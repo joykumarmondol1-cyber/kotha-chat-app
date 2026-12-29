@@ -13,6 +13,31 @@ self.addEventListener('activate', (event) => {
   )
 })
 
+self.addEventListener('push', (event) => {
+  let data = {}
+  try {
+    if (event.data) {
+      data = event.data.json()
+    }
+  } catch (err) {
+    console.error('[Kotha SW] Failed to parse push payload:', err)
+  }
+
+  const title = data.title || 'Kotha Notification'
+  const options = {
+    body: data.body || '',
+    icon: data.icon || '/kotha.svg',
+    badge: data.icon || '/kotha.svg',
+    data: {
+      conversationId: data.conversationId,
+    },
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(title, options)
+  )
+})
+
 self.addEventListener('notificationclick', (event) => {
   const conversationId = event.notification.data?.conversationId
   event.notification.close()
