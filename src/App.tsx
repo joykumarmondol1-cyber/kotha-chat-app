@@ -1628,6 +1628,99 @@ export default function App() {
     }
   }, [demoMode, loadSupabaseData])
 
+
+  const [showSearch, setShowSearch] = useState(false)
+
+  // SPA Routing and Back Button Navigation State Management
+  const isInitialMount = useRef(true)
+
+  // 1. Initial URL Load restoration (on refresh/load)
+  useEffect(() => {
+    const path = window.location.pathname
+    const params = new URLSearchParams(window.location.search)
+    const chatParam = params.get('chat') || params.get('openChat')
+
+    if (chatParam) {
+      setActiveThreadId(chatParam)
+      setTab('Chats')
+    } else if (path.startsWith('/chats')) {
+      setTab('Chats')
+    } else if (path.startsWith('/feed')) {
+      setTab('Feed')
+    } else if (path.startsWith('/profile')) {
+      setTab('Profile')
+    } else if (path.startsWith('/home')) {
+      setTab('Home')
+    }
+  }, [])
+
+  // 2. Push history state & URL updates on tab, chat, or modal state changes
+  useEffect(() => {
+    if (isInitialMount.current) {
+      isInitialMount.current = false
+      return
+    }
+
+    let url = '/'
+    if (activeThreadId) {
+      url = `/chats?chat=${encodeURIComponent(activeThreadId)}`
+    } else if (showProfileSettings) {
+      url = `/profile/settings`
+    } else if (showNewChat) {
+      url = `/chats/new`
+    } else if (showSearch) {
+      url = `/search`
+    } else if (openFeedComments) {
+      url = `/feed/comments/${openFeedComments}`
+    } else if (tab === 'Chats') {
+      url = '/chats'
+    } else if (tab === 'Feed') {
+      url = '/feed'
+    } else if (tab === 'Profile') {
+      url = '/profile'
+    } else if (tab === 'Home') {
+      url = '/home'
+    }
+
+    if (window.location.pathname + window.location.search !== url) {
+      window.history.pushState({ tab, activeThreadId, showProfileSettings, showNewChat, showSearch, openFeedComments }, '', url)
+    }
+  }, [tab, activeThreadId, showProfileSettings, showNewChat, showSearch, openFeedComments])
+
+  // 3. Popstate listener for mobile/browser Back button to close modals/chats instead of exiting app
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      if (activeThreadId) {
+        setActiveThreadId(null)
+        window.history.pushState(null, '', window.location.href)
+      } else if (showProfileSettings) {
+        setShowProfileSettings(false)
+        window.history.pushState(null, '', window.location.href)
+      } else if (showNewChat) {
+        setShowNewChat(false)
+        window.history.pushState(null, '', window.location.href)
+      } else if (showSearch) {
+        setShowSearch(false)
+        window.history.pushState(null, '', window.location.href)
+      } else if (openFeedComments) {
+        setOpenFeedComments(null)
+        window.history.pushState(null, '', window.location.href)
+      } else if (event.state?.tab) {
+        setTab(event.state.tab)
+      } else {
+        const path = window.location.pathname
+        if (path.startsWith('/chats')) setTab('Chats')
+        else if (path.startsWith('/feed')) setTab('Feed')
+        else if (path.startsWith('/profile')) setTab('Profile')
+        else setTab('Home')
+      }
+    }
+
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [activeThreadId, showProfileSettings, showNewChat, showSearch, openFeedComments])
+
+
   useEffect(() => {
     if (!profile || !profile.is_demo) return
     setDemoData((current) => ({ ...current, currentProfile: profile, threads }))
