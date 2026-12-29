@@ -15,34 +15,46 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
 
 export async function registerPushNotifications(): Promise<PushSubscription | null> {
   if (!isSupabaseConfigured || !supabase) {
-    console.warn('[Kotha Push] Supabase is not configured.')
+    console.error('[Kotha Push] Supabase is not configured.')
     return null
   }
 
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    console.warn('[Kotha Push] Push messaging is not supported in this browser.')
+    console.error('[Kotha Push] Push messaging is not supported in this browser.')
     return null
   }
 
   const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY
   if (!vapidPublicKey) {
-    console.warn('[Kotha Push] VITE_VAPID_PUBLIC_KEY is not set in environment variables.')
+    console.error('[Kotha Push] VITE_VAPID_PUBLIC_KEY is not set in environment variables.')
     return null
   }
 
   try {
-    const registration = await navigator.serviceWorker.ready
+    let registration = await navigator.serviceWorker.getRegistration()
+    if (!registration) {
+      registration = await navigator.serviceWorker.register('/sw.js')
+    }
+    await navigator.serviceWorker.ready
+
     const existingSubscription = await registration.pushManager.getSubscription()
 
-    const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey)
-    const subscription = existingSubscription || await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey,
-    })
+    let subscription = existingSubscription
+    if (!subscription) {
+      const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey)
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      })
+    }
 
-    const { data: { session } } = await supabase.auth.getSession()
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+    if (sessionError) {
+      console.error('[Kotha Push] Error getting Supabase auth session:', sessionError)
+    }
+
     if (!session?.user) {
-      console.warn('[Kotha Push] User not authenticated; skipping push subscription sync to Supabase.')
+      console.error('[Kotha Push] User not authenticated; skipping push subscription sync to Supabase.')
       return subscription
     }
 
@@ -52,7 +64,7 @@ export async function registerPushNotifications(): Promise<PushSubscription | nu
     const auth = json.keys?.auth
 
     if (!endpoint || !p256dh || !auth) {
-      console.error('[Kotha Push] Invalid push subscription keys received.')
+      console.error('[Kotha Push] Invalid push subscription keys received:', json)
       return subscription
     }
 
@@ -71,7 +83,7 @@ export async function registerPushNotifications(): Promise<PushSubscription | nu
     if (error) {
       console.error('[Kotha Push] Failed to upsert push subscription to Supabase:', error)
     } else {
-      console.log('[Kotha Push] Push subscription successfully registered and synced.')
+      console.log('[Kotha Push] Push subscription successfully registered and synced to Supabase.')
     }
 
     return subscription
@@ -80,5 +92,6 @@ export async function registerPushNotifications(): Promise<PushSubscription | nu
     return null
   }
 }
+
 
 

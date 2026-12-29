@@ -28,6 +28,10 @@ self.addEventListener('push', (event) => {
     body: data.body || '',
     icon: data.icon || '/kotha.svg',
     badge: data.icon || '/kotha.svg',
+    vibrate: [200, 100, 200],
+    renotify: true,
+    tag: data.conversationId || 'kotha-msg',
+    requireInteraction: false,
     data: {
       conversationId: data.conversationId,
     },
