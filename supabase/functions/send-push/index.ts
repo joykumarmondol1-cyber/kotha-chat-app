@@ -45,7 +45,7 @@ Deno.serve(async (req) => {
 
     // 1. Find participants in the conversation except the sender
     const { data: participants, error: partError } = await supabase
-      .from('conversation_participants')
+      .from('conversation_members')
       .select('user_id')
       .eq('conversation_id', record.conversation_id)
       .neq('user_id', record.sender_id)
@@ -62,12 +62,13 @@ Deno.serve(async (req) => {
     // 2. Fetch sender profile name
     const { data: senderProfile } = await supabase
       .from('profiles')
-      .select('full_name, username')
+      .select('full_name, ghost_id')
       .eq('id', record.sender_id)
       .single()
 
-    const senderName = senderProfile?.full_name || senderProfile?.username || 'Someone'
-    const messageBody = record.body || (record.media_url ? '[Media]' : 'Sent a message')
+    const senderName = senderProfile?.full_name || senderProfile?.ghost_id || 'Someone'
+    const messageBody = record.content
+      || (record.audio_url ? 'Sent a voice message' : record.video_url ? 'Sent a video' : record.image_url ? 'Sent a photo' : 'Sent a message')
 
     // 3. Fetch push subscriptions for recipient users
     const { data: subscriptions, error: subError } = await supabase

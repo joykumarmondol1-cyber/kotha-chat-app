@@ -59,6 +59,18 @@ select cron.schedule(
 
 The demo also removes expired messages in the local browser. Browser demo mode is a UI prototype and does not provide server-backed delivery or cryptographic end-to-end encryption.
 
+### Background message notifications
+
+To receive Kotha message notifications while the app is in the background or closed:
+
+1. Apply [`supabase/migrations/20261226120000_push_subscriptions.sql`](./supabase/migrations/20261226120000_push_subscriptions.sql). Use HTTPS (or localhost during development) and set `VITE_VAPID_PUBLIC_KEY` in the app's environment to your VAPID public key, then redeploy the app.
+2. Generate a VAPID key pair with `npx web-push generate-vapid-keys`. In Supabase **Edge Functions → Secrets**, set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` (for example, `mailto:you@example.com`). Keep the private key server-side.
+3. Deploy the function with `supabase functions deploy send-push`.
+4. In Supabase **Database → Webhooks**, create an `INSERT` webhook for the `public.messages` table targeting `https://YOUR_PROJECT_REF.supabase.co/functions/v1/send-push`. Add `Authorization: Bearer YOUR_SUPABASE_SERVICE_ROLE_KEY` as a webhook header; keep this key only in Supabase and never put it in the app environment.
+5. Sign in to Kotha, choose **Enable** for browser notifications, and allow the permission prompt. On phones, install Kotha as a PWA for the most reliable background delivery. Device/browser notification settings must also allow Kotha notifications.
+
+Push delivery requires the deployed function, webhook, VAPID keys, and notification permission; enabling browser permission alone is not enough. Web push is not available in local demo mode.
+
 ## Build
 
 ```sh
