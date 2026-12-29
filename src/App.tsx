@@ -346,9 +346,8 @@ function saveLocalCache(data: { profile: Profile | null; threads: Thread[]; tab:
   }
 }
 
-  const cachedData = useMemo(() => readLocalCache(), [])
-
 export default function App() {
+  const cachedData = useMemo(() => readLocalCache(), [])
   const [screen, setScreen] = useState<Screen>(
     cachedData?.profile?.full_name ? 'app' : cachedData?.profile ? 'setup' : savedProfileComplete ? 'app' : seedDemo.currentProfile ? 'setup' : 'login'
   )
@@ -357,16 +356,13 @@ export default function App() {
   const [threads, setThreads] = useState<Thread[]>(cachedData?.threads ?? seedDemo.threads)
   const [contacts, setContacts] = useState<Profile[]>(seedDemo.profiles)
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
-  const [demoMode, setDemoMode] = useState(!isSupabaseConfigured || Boolean(cachedData?.profile) || Boolean(seedDemo.currentProfile))
+  const [demoMode, setDemoMode] = useState(!isSupabaseConfigured || Boolean(seedDemo.currentProfile))
+
+  useEffect(() => {
+    saveLocalCache({ profile, threads, tab })
+  }, [profile, threads, tab])
 
   const [demoData, setDemoData] = useState<DemoData>(seedDemo)
-  const [screen, setScreen] = useState<Screen>(savedProfileComplete ? 'app' : seedDemo.currentProfile ? 'setup' : 'login')
-  const [tab, setTab] = useState<Tab>('Home')
-  const [profile, setProfile] = useState<Profile | null>(seedDemo.currentProfile)
-  const [threads, setThreads] = useState<Thread[]>(seedDemo.threads)
-  const [contacts, setContacts] = useState<Profile[]>(seedDemo.profiles)
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
-  const [demoMode, setDemoMode] = useState(!isSupabaseConfigured || Boolean(seedDemo.currentProfile))
   const [country, setCountry] = useState<Country>('IN')
   const [phone, setPhone] = useState('')
   const [otp, setOtp] = useState('')
